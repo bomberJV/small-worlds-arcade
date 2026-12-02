@@ -67,11 +67,27 @@ Scores, crystals, levels, status, controls and completion messages are exposed a
 - `flight3d.js`: Ring Runner's scene and cameras.
 - `room3d.js`: The Green Room's scene, lights and cameras.
 - `stack3d.js`: Sky Stack's scene, skies and camera.
+- `gl2d.js`, `gpu.js`, `lit3d.js`: the graphics card path (see below).
 - `app.js`: input, fixed-step loop, UI, pause handling, optional sound and local records.
 - `index.html`, `app.css`: cabinet UI and responsive layout.
 - `../shared/`: shared canvas sizing, base styling and storage utilities.
 
 Simulation runs at a fixed 90 Hz while rendering follows the browser. Time accumulation is bounded after a stalled frame; returning from a hidden state never fast-forwards a run. The render loop sleeps when idle, paused, hidden or offscreen, aside from briefly finishing a feedback transition.
+
+## Graphics card
+
+The three 3D scenes draw on the graphics card when WebGL 2 is available. `gl2d.js` is a small Canvas 2D look-alike on WebGL 2: the scenes' own 2D calls (paths, strokes with round caps and joins, linear and radial gradients, additive glow, one circular clip) become one batched triangle draw in painter's order. The visible canvas stays a 2D canvas: `present()` copies the card's picture into it, and the HUD, text and overlays draw on the real context afterward. With the card the picture is the same as the 2D drawing (mean pixel difference under 1 of 255 in the pictures kept with the change).
+
+`gpu.js` decides whether the card is used and makes the context through the site's shared module (`../shared/card.js`, a copy of `public/gpu/card.js`). The 2D drawing is the fallback and is kept as it was: no WebGL 2, WebGL in software, `?gpu=off`, `?arcade=2d` and any error while drawing on the card all use it. A weak card steps down through the shared pacer (`studioCard.pacer`: no smoothing, half resolution, then none of the extras below); frame time is never read back from the picture.
+
+`?full=names` removes compromises of the 2D drawing on the card, one switch at a time, for judging (remembered for the visit; `?full=off` clears it, `?full=all` turns every one on):
+
+- `nebula`, `fade`, `depth`: Ring Runner's nebula clouds drawn at full size (the 2D drawing draws them at a quarter of the size and scales them up), rocks, scenery and shield cells that fade in over the last 40 units instead of popping in, and a depth buffer for rocks, ship and rings in place of sorting by average depth.
+- `light`, `halls`, `detail`, `trail`: The Green Room's per-pixel lit floor, walls and ceiling with exact shadows (`lit3d.js`), every hall in view, material lines at any distance, and every step of the chalk trail.
+- `order`, `shadow`: Sky Stack's buildings, slabs and offcuts in exact depth order with a depth buffer, and the moving slab's shadow on the tower's top cast along the stage's light (the 2D drawing has one fixed rectangle that lies wholly under the slab).
+- `dpr`: the canvas at the device's own pixel density instead of at most 2.
+
+The 2D drawing has none of these; a 2D context has no `full` set, so the scenes draw as before.
 
 ## Validation
 

@@ -27,3 +27,16 @@ test('every 2D call the scenes make on the world is one Gl2d has', () => {
   const gl2d = readFileSync(new URL('../arcade/gl2d.js', import.meta.url), 'utf8');
   for (const name of calls) assert.match(gl2d, new RegExp(`\\b${name}\\s*\\(`), `Gl2d lacks ${name}()`);
 });
+
+// Stage 2 (?full=names): each name gpu.js accepts is read by a scene or by the canvas sizing, and is written up in the README.
+test('every ?full switch is used and documented', () => {
+  const read = file => readFileSync(new URL(`../arcade/${file}`, import.meta.url), 'utf8');
+  const names = /const NAMES = \[([^\]]*)\]/.exec(read('gpu.js'))[1].match(/'([a-z]+)'/g).map(n => n.slice(1, -1));
+  assert.equal(names.length, 10);
+  const scenes = read('flight3d.js') + read('room3d.js') + read('stack3d.js'), readme = read('README.md');
+  for (const name of names) {
+    if (name === 'dpr') assert.match(read('gpu.js'), /asked\.has\('dpr'\)/);
+    else assert.match(scenes, new RegExp(`wants\\(ctx, '${name}'\\)`), `no scene reads ${name}`);
+    assert.match(readme, new RegExp('`' + name + '`'), `README lacks ${name}`);
+  }
+});

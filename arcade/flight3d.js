@@ -10,6 +10,9 @@ const norm = v => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const LIGHT = norm([-.45, .75, -.5]);            // the sun is up and to the left, behind
+// Stage 2 (hub #536): on the graphics card the scene can drop some compromises of the 2D drawing, each behind its own
+// switch (?full=nebula,fade,depth; see gpu.js). A 2D context has no `full`, so it keeps drawing as before.
+const wants = (ctx, name) => ctx.full?.has(name) === true;
 const rgb = (c, k = 1, a = 1) => `rgba(${Math.round(clamp(c[0] * k, 0, 255))},${Math.round(clamp(c[1] * k, 0, 255))},${Math.round(clamp(c[2] * k, 0, 255))},${a})`;
 
 // Per-sector sky: top and bottom of the gradient, the haze colour and the dust colour.
@@ -157,47 +160,63 @@ export function flightScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   const items = [];
   const t = s.elapsed;
   const next = s.rings.find(r => !r.result);
+  // Stage 2 on the card: depth (`depth`: a real depth buffer for rocks, ship and rings instead of sorting by average depth) and distance fades (`fade`: rocks, scenery and shield cells fade in over the last 40 units instead of popping in at 150 to 200).
+  const deep = wants(ctx, 'depth'), fades = wants(ctx, 'fade');
+  const fadeOf = ahead => fades ? clamp((200 - ahead) / 40, 0, 1) : 1;
+  const reach = (limit) => fades ? 200 : limit;
+  const faded = (k, draw) => k < 1 ? () => { ctx.save(); ctx.globalAlpha = k; draw(); ctx.restore(); } : draw;
   for (const ring of s.rings) {
     const ahead = ring.z - shipZ;
     if (ahead < -8 || ahead > 190) continue;
     ringItems(ctx, items, cam, ring, ringAt(ring, ring.at ?? t), ring === next, t, now, reduced);
   }
   for (const rock of s.rocks) {
-    const ahead = rock.z - shipZ; if (ahead < -8 || ahead > 170) continue;
-    const shape = rockShape(rock.shape), spin = (reduced ? 0 : now * .001) * rock.spin;
+    const ahead = rock.z - shipZ; if (ahead < -8 || ahead > reach(170)) continue;
+    const kf = fadeOf(ahead), shape = rockShape(rock.shape), spin = (reduced ? 0 : now * .001) * rock.spin;
     const faces = meshFaces(cam, shape, ICO.f, p => { const q = rotate(p, spin + rock.shape, spin * .7, rock.shape * .3); return [rock.x + q[0] * rock.r, rock.y + q[1] * rock.r, rock.z + q[2] * rock.r]; },
       () => rock.hit ? [150, 90, 80] : [128, 112, 96]);
-    for (const f of faces) items.push({ depth: f.depth, draw: () => face(ctx, f) });
+    for (const f of faces) items.push({ depth: f.depth, solid: kf >= 1, draw: faded(kf, () => face(ctx, f)) });
   }
   // The rest of the debris field: rocks outside the lane, for the look of the place only.
   const field = s.rings.filter(r => r.sector === 1);
   if (field.length) for (const rock of scenery(field[0].z - 40, field[field.length - 1].z + 30)) {
-    const ahead = rock.z - shipZ; if (ahead < -10 || ahead > 200) continue;
-    const shape = rockShape(rock.shape), spin = (reduced ? 0 : now * .0006) * rock.spin;
+    const ahead = rock.z - shipZ; if (ahead < -10 || ahead > reach(200)) continue;
+    const kf = fadeOf(ahead), shape = rockShape(rock.shape), spin = (reduced ? 0 : now * .0006) * rock.spin;
     for (const f of meshFaces(cam, shape, ICO.f, p => { const q = rotate(p, spin + rock.shape, spin, 0); return [rock.x + q[0] * rock.r, rock.y + q[1] * rock.r, rock.z + q[2] * rock.r]; }, () => [104, 92, 80]))
-      items.push({ depth: f.depth, draw: () => face(ctx, f) });
+      items.push({ depth: f.depth, solid: kf >= 1, draw: faded(kf, () => face(ctx, f)) });
   }
   for (const cell of s.cells) {
-    const ahead = cell.z - shipZ; if (ahead < -6 || ahead > 150) continue;
+    const ahead = cell.z - shipZ; if (ahead < -6 || ahead > reach(150)) continue;
     const at = cam.project([cell.x, cell.y, cell.z]); if (!at) continue;
-    items.push({ depth: at[2], draw: () => shieldCell(ctx, cam, cell, at, now, t, reduced) });
+    items.push({ depth: at[2], draw: faded(fadeOf(ahead), () => { if (deep) ctx.z = at[2]; shieldCell(ctx, cam, cell, at, now, t, reduced); }) });
   }
   // The ship.
   const bank = reduced ? -s.vx * .06 : -s.vx * .11 + (s.phase === 'ready' ? Math.sin(now * .0012) * .05 : 0), pitch = s.vy * .055, yaw = s.vx * .04;
   const shipFaces = meshFaces(cam, SHIP_V, SHIP_F, p => { const q = rotate(p, -pitch, yaw, bank); return [ship[0] + q[0] * .5, ship[1] + q[1] * .5, ship[2] + q[2] * .5]; },
     f => MATERIALS[f[3]], s.flash * .4);
   const shipDepth = cam.view(ship)[2];
-  for (const f of shipFaces) items.push({ depth: f.depth, draw: () => face(ctx, f, f.colour === MATERIALS.canopy) });
+  for (const f of shipFaces) items.push({ depth: f.depth, solid: true, draw: () => face(ctx, f, f.colour === MATERIALS.canopy) });
   const tail = rotate([0, 0, -.9 * .5], -pitch, yaw, bank).map((v, i) => v + ship[i]);
-  items.push({ depth: shipDepth + .4, draw: () => engine(ctx, cam, tail, s, now, reduced) });
+  // On the card the flame sits behind every face of the ship, as the 2D drawing sorts it.
+  items.push({ depth: shipDepth + .4, draw: () => { if (deep) ctx.z = shipDepth + .4; engine(ctx, cam, tail, s, now, reduced); } });
   // The engine trail: where the tail has been.
   if (s.phase === 'playing' || finished) {
     if (!mem.last || mem.last !== s.elapsed) { mem.trail.push([...tail]); mem.last = s.elapsed; if (mem.trail.length > 46) mem.trail.shift(); }
   } else mem.trail.length = 0;
   items.push({ depth: shipDepth + 1.5, draw: () => trail(ctx, cam, mem.trail, s) });
 
-  items.sort((a, b) => b.depth - a.depth);
-  for (const item of items) item.draw();
+  if (deep) {
+    // The card's depth buffer: what is solid is drawn first in any order and hides what is behind it; rings, glows and
+    // trails then draw far to near and are hidden only where something solid is in front.
+    ctx.depth('write', .25, 400);
+    for (const item of items) if (item.solid) item.draw();
+    ctx.depth('test');
+    items.filter(item => !item.solid).sort((a, b) => b.depth - a.depth).forEach(item => item.draw());
+    ctx.depth('off'); ctx.z = 0;
+  } else {
+    items.sort((a, b) => b.depth - a.depth);
+    for (const item of items) item.draw();
+  }
 
   // ---- Dust: close particles that stream past and streak on boost ------------------------
   dust(ctx, w, h, cam, s, shipZ, dustColour, reduced);
@@ -258,19 +277,24 @@ function backdrop(ctx, w, h, cam, k0, k1, kt, now, reduced, s) {
   // Nebula: soft clouds in three colours, and the star the course ends at.
   if (weight(2) > .01) {
     const a = weight(2), drift = reduced ? 0 : now * .00002;
-    // The clouds are soft, so they are drawn at a quarter of the size and scaled up.
-    const scale = .25, cw = Math.ceil(w * scale), ch = Math.ceil(h * scale);
-    if (!backdrop.clouds) backdrop.clouds = document.createElement('canvas');
-    const layer = backdrop.clouds; if (layer.width !== cw || layer.height !== ch) { layer.width = cw; layer.height = ch; }
-    const c2 = layer.getContext('2d'); c2.clearRect(0, 0, cw, ch); c2.globalCompositeOperation = 'lighter';
+    // The clouds are soft, so they are drawn at a quarter of the size and scaled up (on the card, ?full=nebula draws them at the full size instead).
     const clouds = [[-.6, .3, '#5b3c8a', .9], [.5, .1, '#2f7f8a', .8], [.1, .45, '#a2508a', .7], [-.2, -.25, '#3a2f7a', .8], [.75, -.3, '#7a3f6a', .6], [-.85, -.1, '#26606a', .7]];
+    const full = wants(ctx, 'nebula'), scale = full ? 1 : .25;
+    let layer = null, c2 = ctx;
+    if (!full) {
+      const cw = Math.ceil(w * scale), ch = Math.ceil(h * scale);
+      if (!backdrop.clouds) backdrop.clouds = document.createElement('canvas');
+      layer = backdrop.clouds; if (layer.width !== cw || layer.height !== ch) { layer.width = cw; layer.height = ch; }
+      c2 = layer.getContext('2d'); c2.clearRect(0, 0, cw, ch); c2.globalCompositeOperation = 'lighter';
+    } else { ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a; }
     for (const [x, y, colour, size] of clouds) {
       const at = cam.far(norm([x + Math.sin(drift + x) * .03, y, 1])); if (!at) continue;
       const r = unit * size * scale, cx = at[0] * scale, cy = at[1] * scale, cloud = c2.createRadialGradient(cx, cy, 0, cx, cy, r);
       cloud.addColorStop(0, colour + '55'); cloud.addColorStop(.5, colour + '22'); cloud.addColorStop(1, colour + '00');
       c2.fillStyle = cloud; c2.fillRect(cx - r, cy - r, r * 2, r * 2);
     }
-    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a; ctx.drawImage(layer, 0, 0, w, h);
+    if (full) ctx.restore();
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = a; if (layer) ctx.drawImage(layer, 0, 0, w, h);
     const end = s.rings[s.rings.length - 1].z, near = clamp(1 - (end - s.z) / 260, 0, 1);
     const sun = cam.far(norm([0, .08, 1]));
     if (sun) {
@@ -306,23 +330,24 @@ function ringItems(ctx, items, cam, ring, place, isNext, t, now, reduced) {
     halves[(a.p[2] + b.p[2]) / 2 < c[2] ? 1 : 0].push([a, b]);
   }
   halves.forEach((list, front) => items.push({ depth: c[2] + (front ? -.05 : .05), draw: () => {
-    ctx.save(); ctx.lineCap = 'round'; ctx.globalAlpha = fade;
+    ctx.save(); ctx.lineCap = 'round'; ctx.globalAlpha = fade; ctx.z = c[2];
     for (const [a, b] of list) {
       const q = (a.q + b.q) / 2, normal = [Math.cos(q), Math.sin(q), 0], light = .38 + .7 * Math.max(0, dot(normal, LIGHT));
       const width = Math.max(1, tube * 2 * cam.focal / ((a.p[2] + b.p[2]) / 2));
       ctx.strokeStyle = rgb(metal, light); ctx.lineWidth = width;
-      ctx.beginPath(); ctx.moveTo(a.p[0], a.p[1]); ctx.lineTo(b.p[0], b.p[1]); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(a.p[0], a.p[1], a.p[2]); ctx.lineTo(b.p[0], b.p[1], b.p[2]); ctx.stroke();
       // The glowing inner edge: lime on the ring to fly through next.
       if (state === 'next' || state === 'ahead') {
         ctx.strokeStyle = state === 'next' ? `rgba(217,245,126,${.75 + (reduced ? 0 : .25 * Math.sin(now * .008))})` : 'rgba(150,200,170,.35)';
         ctx.lineWidth = Math.max(.6, width * .32);
         const inset = .82;
-        ctx.beginPath(); ctx.moveTo(c[0] + (a.p[0] - c[0]) * inset, c[1] + (a.p[1] - c[1]) * inset); ctx.lineTo(c[0] + (b.p[0] - c[0]) * inset, c[1] + (b.p[1] - c[1]) * inset); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(c[0] + (a.p[0] - c[0]) * inset, c[1] + (a.p[1] - c[1]) * inset, a.p[2]); ctx.lineTo(c[0] + (b.p[0] - c[0]) * inset, c[1] + (b.p[1] - c[1]) * inset, b.p[2]); ctx.stroke();
       }
     }
     // Four beacons on the rim.
     if (front && state !== 'miss') for (let i = 0; i < 4; i++) {
       const p = points[i * segments / 4].p; if (!p) continue;
+      ctx.z = p[2];
       const on = reduced || Math.sin(now * .006 + i * 1.6 + ring.index) > -.2, size = clamp(tube * 1.1 * cam.focal / p[2], 1, 5);
       ctx.fillStyle = on ? (state === 'next' ? '#f2ffc6' : '#cfe2d4') : '#3a4a40'; ctx.beginPath(); ctx.arc(p[0], p[1], size, 0, TAU); ctx.fill();
     }
@@ -347,7 +372,7 @@ function ringItems(ctx, items, cam, ring, place, isNext, t, now, reduced) {
 
 function face(ctx, f, glass = false) {
   const [a, b, c] = f.points;
-  ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.closePath();
+  ctx.beginPath(); ctx.moveTo(a[0], a[1], a[2]); ctx.lineTo(b[0], b[1], b[2]); ctx.lineTo(c[0], c[1], c[2]); ctx.closePath();   // the third number is the depth, used on the card
   ctx.fillStyle = rgb(f.colour, f.light); ctx.fill();
   ctx.strokeStyle = glass ? 'rgba(200,255,250,.35)' : rgb(f.colour, f.light * .82 + f.rim * .9, .9); ctx.lineWidth = .7; ctx.stroke();
   if (f.rim > .25) { ctx.strokeStyle = `rgba(230,250,240,${f.rim * .35})`; ctx.stroke(); }
@@ -370,7 +395,7 @@ function trail(ctx, cam, points, s) {
     const k = i / points.length;
     ctx.strokeStyle = s.boosting ? `rgba(127,216,255,${k * k * .55})` : `rgba(255,214,140,${k * k * .4})`;
     ctx.lineWidth = Math.max(.4, .07 * cam.focal / b[2] * k);
-    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(a[0], a[1], a[2]); ctx.lineTo(b[0], b[1], b[2]); ctx.stroke();
   }
   ctx.restore();
 }

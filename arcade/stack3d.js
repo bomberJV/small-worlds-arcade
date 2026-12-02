@@ -224,6 +224,7 @@ function cloud(ctx, cam, it, sky, night, alpha = 1) {
 function tower(ctx, cam, s, sky, light, now, reduced, m, night, phase = 'all') {
   const solid = phase !== 'glass', glass = phase !== 'solid';
   const n = s.blocks.length, lean = i => n > 1 ? s.sway * Math.pow(i / (n - 1), 1.3) : 0;
+  if (solid && wants(ctx, 'shadow')) towerShadow(ctx, cam, s, light, lean);
   const colourOf = i => hsl(78 + i * 7, 52, 58);
   const behind = [], front = [];
   for (const p of s.pieces) (dot(sub([p.x, 0, p.z], [0, 0, 0]), norm([cam.eye[0], 0, cam.eye[2]])) < 0 ? behind : front).push(p);
@@ -275,6 +276,20 @@ function tower(ctx, cam, s, sky, light, now, reduced, m, night, phase = 'all') {
     const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => cam.project([cx + a * (b.w / 2 + grow), y, cz + c * (b.d / 2 + grow)]));
     if (q.every(Boolean)) { ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath(); ctx.lineWidth = s.last.grew ? 3 : 2; ctx.strokeStyle = s.last.grew ? `rgba(255,236,150,${1 - t})` : `rgba(255,255,255,${.85 * (1 - t)})`; ctx.stroke(); ctx.lineWidth = 1; }
   }
+}
+
+// ?full=shadow: the tower's own shadow on the rooftop it stands on, along the stage's light (the hull of every slab's corners
+// dropped along the light onto the roof), cut to the roof and as dark as the stage's sun is of all of its light.
+function towerShadow(ctx, cam, s, light, lean) {
+  const k = [-light.dir[0] / Math.max(.15, light.dir[1]), -light.dir[2] / Math.max(.15, light.dir[1])], y = ROOF + .125, points = [];
+  s.blocks.forEach((b, i) => {
+    const x = b.x + lean(i), z = b.z + lean(i);
+    for (const h of [i * H, (i + 1) * H]) for (const [a, c] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) points.push([x + a * b.w / 2 + k[0] * (h - y), z + c * b.d / 2 + k[1] * (h - y)]);
+  });
+  const q = cutToRect(hull(points), -3.4, 3.4, -3.4, 3.4).map(([x, z]) => cam.project([x, y, z]));
+  if (q.length < 3 || !q.every(Boolean)) return;
+  ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath();
+  ctx.fillStyle = `rgba(10,20,30,${(.1 + .4 * sunShare(light)).toFixed(3)})`; ctx.fill();
 }
 
 // The convex hull of points [x, z] (Andrew's monotone chain), and a convex polygon cut to a rectangle.

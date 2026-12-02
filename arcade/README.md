@@ -84,7 +84,7 @@ The three 3D scenes draw on the graphics card when WebGL 2 is available. `gl2d.j
 
 - `nebula`, `fade`, `depth`: Ring Runner's nebula clouds drawn at full size (the 2D drawing draws them at a quarter of the size and scales them up), rocks, scenery and shield cells that fade in over the last 40 units instead of popping in, and a depth buffer for rocks, ship and rings in place of sorting by average depth.
 - `light`, `halls`, `detail`, `trail`: The Green Room's per-pixel lit floor, walls and ceiling with exact shadows (`lit3d.js`), every hall in view, material lines at any distance, and every step of the chalk trail.
-- `order`, `shadow`: Sky Stack's buildings, slabs and offcuts in exact depth order with a depth buffer, and the moving slab's shadow on the tower's top cast along the stage's light (the 2D drawing has one fixed rectangle that lies wholly under the slab).
+- `order`, `shadow`: Sky Stack's buildings, slabs and offcuts in exact depth order with a depth buffer, and shadows cast along the stage's light and as dark as its sun: the tower's own on the rooftop it stands on, and the moving slab's on the top (the 2D drawing has one fixed rectangle that lies wholly under the slab, so it never shows).
 - `dpr`: the canvas at the device's own pixel density instead of at most 2.
 
 The 2D drawing has none of these; a 2D context has no `full` set, so the scenes draw as before.

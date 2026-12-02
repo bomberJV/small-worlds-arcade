@@ -361,7 +361,7 @@ export function roomScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   }
   items.sort((a, b) => b.d - a.d).forEach(item => item.draw());
 
-  overlay(ctx, w, h, s, m, cam, look, spec, now, reduced, inside);
+  overlay(ctx.present?.() ?? ctx, w, h, s, m, cam, look, spec, now, reduced, inside);   // on the card: its picture is copied in first
 }
 
 // Chalk marks where you have walked, and the pad you arrived on.

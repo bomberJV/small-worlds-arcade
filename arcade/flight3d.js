@@ -203,7 +203,7 @@ export function flightScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   dust(ctx, w, h, cam, s, shipZ, dustColour, reduced);
 
   // ---- On the glass ----------------------------------------------------------------------
-  overlay(ctx, w, h, cam, s, next, ship, now, reduced, after);
+  overlay(ctx.present?.() ?? ctx, w, h, cam, s, next, ship, now, reduced, after);   // on the card: its picture is copied in first
 }
 
 // Each sector's backdrop at infinity.

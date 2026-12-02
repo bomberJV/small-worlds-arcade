@@ -132,7 +132,7 @@ export function stackScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   tower(ctx, cam, s, sky, light, now, reduced, m, night);
   cloudItems.filter(it => it.d < towerD).sort((a, b) => b.d - a.d).forEach(it => cloud(ctx, cam, it, sky, night, .8));
 
-  overlay(ctx, w, h, s, m, now, reduced, night);
+  overlay(ctx.present?.() ?? ctx, w, h, s, m, now, reduced, night);   // on the card: its picture is copied in first
 }
 
 function backdrop(ctx, w, h, cam, sky, light, night, now, reduced) {

@@ -4,7 +4,7 @@
 // Canvas 2D with its own projection; the rules live in engine.js and are not changed here.
 import { clamp, inSight, FLOORS, WALK, SPRINT } from './engine.js';
 
-const TAU = Math.PI * 2, NEAR = .04, UP = [0, 1, 0];
+const TAU = Math.PI * 2, NEAR = .04, FAR = 200, UP = [0, 1, 0];
 const mix = (a, b, t) => a + (b - a) * t;
 const mix3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 const ease = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
@@ -13,6 +13,10 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const hash = (x, y, k = 0) => { let n = Math.imul(x * 374761393 + y * 668265263 + k * 2246822519, 1274126177) >>> 0; n = Math.imul(n ^ (n >>> 13), 1103515245) >>> 0; return (n >>> 8) / 16777216; };
+// Stage 2 (hub #536): on the graphics card the scene can drop some compromises of the 2D drawing, each behind its own
+// switch (?full=halls,detail,trail,light; see gpu.js). `light` lights the floor, walls and ceiling per pixel on the card
+// (lit3d.js) with a depth buffer, and everything else is then drawn on top of it with a depth test. A 2D context has no `full`, so it keeps drawing as before.
+const wants = (ctx, name) => ctx.full?.has(name) === true;
 const css = (c, a = 1) => `rgba(${Math.round(clamp(c[0], 0, 255))},${Math.round(clamp(c[1], 0, 255))},${Math.round(clamp(c[2], 0, 255))},${a})`;
 
 // How each floor looks. Light colours are 0–1 multipliers on the surface colour.
@@ -36,7 +40,7 @@ function camera(eye, target, roll, focal, cx, cy) {
   if (roll) { const c = Math.cos(roll), s = Math.sin(roll); [r, u] = [r.map((v, i) => v * c + u[i] * s), u.map((v, i) => u[i] * c - r[i] * s)]; }
   const view = p => { const d = sub(p, eye); return [dot(d, r), dot(d, u), dot(d, f)]; };
   const screen = v => [cx + v[0] * focal / v[2], cy - v[1] * focal / v[2], v[2]];
-  return { eye, f, focal, cx, cy, view, screen, project: p => { const v = view(p); return v[2] < NEAR ? null : screen(v); } };
+  return { eye, f, r, u, focal, cx, cy, view, screen, project: p => { const v = view(p); return v[2] < NEAR ? null : screen(v); } };
 }
 // A polygon on screen, clipped at the lens so a wall right beside you still draws.
 function clipped(cam, points, w, h) {
@@ -56,7 +60,7 @@ function clipped(cam, points, w, h) {
   return x1 < 0 || x0 > w || y1 < 0 || y0 > h ? null : out;
 }
 function fillPoly(ctx, pts, colour) {
-  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]); ctx.closePath();
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1], pts[0][2]); for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1], pts[i][2]); ctx.closePath();
   ctx.fillStyle = colour; ctx.strokeStyle = colour; ctx.fill(); ctx.stroke();   // the matching stroke closes hairline seams
 }
 
@@ -65,10 +69,10 @@ function line(ctx, cam, p, q) {
   let a = cam.view(p), b = cam.view(q);
   if (a[2] < NEAR && b[2] < NEAR) return;
   if (a[2] < NEAR) a = mix3(a, b, (NEAR - a[2]) / (b[2] - a[2])); else if (b[2] < NEAR) b = mix3(b, a, (NEAR - b[2]) / (a[2] - b[2]));
-  const sa = cam.screen(a), sb = cam.screen(b); ctx.moveTo(sa[0], sa[1]); ctx.lineTo(sb[0], sb[1]);
+  const sa = cam.screen(a), sb = cam.screen(b); ctx.moveTo(sa[0], sa[1], sa[2]); ctx.lineTo(sb[0], sb[1], sb[2]);   // the third number is the depth, used on the card
 }
 // The lines that make a wall read as a material: boards and a rail, stone blocks, or brick.
-function material(ctx, cam, panel, style, colour, fade) {
+function material(ctx, cam, panel, style, colour, fade) {   // `fade`: 0 to 1, how strong the lines are at this distance
   const at = (u, v) => [panel.origin[0] + panel.u[0] * u + panel.n[0] * .004, v, panel.origin[2] + panel.u[2] * u + panel.n[2] * .004];
   const seg = (u0, v0, u1, v1) => line(ctx, cam, at(u0, v0), at(u1, v1));
   ctx.beginPath();
@@ -160,14 +164,14 @@ function build(s, look) {
 }
 
 // Cells you can see from (x, y), by rays across the view: the halls to draw, nothing behind walls.
-function visible(grid, x, y, a, fov, max) {
-  const seen = new Set(), rays = 150;
+function visible(grid, x, y, a, fov, max, rays = 150, steps = 80) {
+  const seen = new Set();
   for (let i = 0; i < rays; i++) {
     const angle = a + (i / (rays - 1) - .5) * fov, dx = Math.cos(angle), dy = Math.sin(angle);
     let mx = Math.floor(x), my = Math.floor(y); seen.add(`${mx},${my}`);
     const deltaX = Math.abs(1 / (dx || 1e-10)), deltaY = Math.abs(1 / (dy || 1e-10)), sx = dx < 0 ? -1 : 1, sy = dy < 0 ? -1 : 1;
     let tx = (dx < 0 ? x - mx : mx + 1 - x) * deltaX, ty = (dy < 0 ? y - my : my + 1 - y) * deltaY;
-    for (let step = 0; step < 80; step++) {
+    for (let step = 0; step < steps; step++) {
       if (tx < ty) { mx += sx; if (tx > max) break; tx += deltaX; } else { my += sy; if (ty > max) break; ty += deltaY; }
       if (!open(grid, mx, my)) break;
       seen.add(`${mx},${my}`);
@@ -254,7 +258,9 @@ export function roomScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   }
   const cam = camera(eye, target, roll, focal, w / 2, h / 2), inside = eye[1] < .99, overhead = eye[1] > 1.01;
   // Fog thins as the camera climbs, so the view from above shows the whole floor.
-  const density = look.density * clamp(1.6 - eye[1] * .6, .08, 1), reach = Math.min(24, 4.6 / density);
+  // On the card (?full=halls, ?full=detail): every hall the view can reach, and detail at any distance, fading as the fog does.
+  const halls = wants(ctx, 'halls'), detail = wants(ctx, 'detail'), light = wants(ctx, 'light') && !!ctx.lit;
+  const density = look.density * clamp(1.6 - eye[1] * .6, .08, 1), reach = halls ? Math.min(48, 6.5 / density) : Math.min(24, 4.6 / density);
   // Above the walls a soft light from overhead shows the floor's plan; it fades as you descend.
   // Escaping, the camera rises into more light, so even the dark floors show the way you came.
   const sky = (look.sky + (s.phase === 'won' ? .18 : 0)) * clamp((eye[1] - 1) / 3, 0, 1);
@@ -297,7 +303,7 @@ export function roomScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   // Fill a face with its light running from one end to the other.
   const paint = (face, pts) => {
     const a = shadeAt(face, 0), b = shadeAt(face, 1), pa = cam.project(face.ends[0]), pb = cam.project(face.ends[1]);
-    if (!pa || !pb || Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < 2) { const c = mix3(a, b, .5); fillPoly(ctx, pts, css(c)); return c; }
+    if (!pa || !pb || Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < (detail ? .01 : 2)) { const c = mix3(a, b, .5); fillPoly(ctx, pts, css(c)); return c; }
     const g = ctx.createLinearGradient(pa[0], pa[1], pb[0], pb[1]); g.addColorStop(0, css(a)); g.addColorStop(1, css(b));
     fillPoly(ctx, pts, g); return mix3(a, b, .5);
   };
@@ -306,26 +312,45 @@ export function roomScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   ctx.fillStyle = css(look.fog); ctx.fillRect(0, 0, w, h); ctx.lineWidth = 1; ctx.lineJoin = 'round';
 
   // What to draw: from above, everything; from inside, the halls in view.
-  const cells = overhead ? null : visible(s.grid, eye[0], eye[2], Math.atan2(cam.f[2], cam.f[0]), Math.min(TAU * .9, fov * 1.4 + (eye[1] - .5) * 2), reach);
+  const cells = overhead ? null : visible(s.grid, eye[0], eye[2], Math.atan2(cam.f[2], cam.f[0]), Math.min(TAU * .9, fov * 1.4 + (eye[1] - .5) * 2), reach, halls ? 720 : 150, halls ? 200 : 80);
   const shown = key => !cells || cells.has(key);
   const faces = cells ? [...cells].flatMap(key => g.byCell.get(key) || []) : g.faces;
   // Floors and ceilings first: nothing on the floor of a hall overlaps another part of it.
-  for (const face of faces) {
+  if (light) {
+    // On the card, per pixel: the whole floor in one go, walls and all, with a depth buffer; the rest draws over it, tested against it.
+    ctx.lit.draw({ geo: g, grid: s.grid, cam, w, h, near: NEAR, far: FAR, ambient: look.ambient.map(c => c + sky), fog: look.fog, gamma: look.gamma, density,
+      lights: g.lights.map((l, i) => ({ p: l.p, range: l.range, rgb: intensity[i] })).filter(l => l.rgb[0] + l.rgb[1] + l.rgb[2] > 0),
+      lantern: { p: lantern.p, range: lantern.range, rgb: lantern.colour.map(c => c * lantern.strength), dir: [dirX, dirZ] },
+      warden: wardenLamp, wardenColour: WARDEN_LAMP.map(c => c / 255), key: KEY, ceilings: inside, tops: overhead });
+    ctx.depth('test', NEAR, FAR);
+  } else for (const face of faces) {
     if (face.kind === 'wall' || (face.kind === 'ceil' && !inside)) continue;
     const pts = clipped(cam, face.pts, w, h); if (pts) paint(face, pts);
   }
-  // Joints between floor tiles and beams across the ceiling, close by.
+  // Joints between floor tiles and beams across the ceiling, close by (everywhere in view, fading with the fog, with ?full=detail).
   const keys = cells ? [...cells] : [...g.byCell.keys()];
-  ctx.beginPath();
-  for (const key of keys) {
-    const [x, z] = key.split(',').map(Number); if (Math.hypot(x + .5 - eye[0], z + .5 - eye[2]) > 7) continue;
-    line(ctx, cam, [x, .002, z], [x + 1, .002, z]); line(ctx, cam, [x, .002, z], [x, .002, z + 1]);
-  }
-  ctx.strokeStyle = css(look.fog.map(c => c * .5), .55); ctx.stroke();
-  if (inside) {
-    ctx.beginPath(); ctx.lineWidth = 3;
-    for (const key of keys) { const [x, z] = key.split(',').map(Number); if (Math.hypot(x + .5 - eye[0], z + .5 - eye[2]) < 7) { line(ctx, cam, [x, .998, z], [x + 1, .998, z]); line(ctx, cam, [x, .998, z], [x, .998, z + 1]); } }
-    ctx.strokeStyle = css(look.fog.map(c => c * .4), .7); ctx.stroke(); ctx.lineWidth = 1;
+  if (detail) {
+    for (const key of keys) {
+      const [x, z] = key.split(',').map(Number), d = Math.hypot(x + .5 - eye[0], z + .5 - eye[2]), k = Math.exp(-d * density * .8);
+      ctx.beginPath(); line(ctx, cam, [x, .002, z], [x + 1, .002, z]); line(ctx, cam, [x, .002, z], [x, .002, z + 1]);
+      ctx.lineWidth = 1; ctx.strokeStyle = css(look.fog.map(c => c * .5), .55 * k); ctx.stroke();
+      if (inside) {
+        ctx.beginPath(); line(ctx, cam, [x, .998, z], [x + 1, .998, z]); line(ctx, cam, [x, .998, z], [x, .998, z + 1]);
+        ctx.lineWidth = 3; ctx.strokeStyle = css(look.fog.map(c => c * .4), .7 * k); ctx.stroke(); ctx.lineWidth = 1;
+      }
+    }
+  } else {
+    ctx.beginPath();
+    for (const key of keys) {
+      const [x, z] = key.split(',').map(Number); if (Math.hypot(x + .5 - eye[0], z + .5 - eye[2]) > 7) continue;
+      line(ctx, cam, [x, .002, z], [x + 1, .002, z]); line(ctx, cam, [x, .002, z], [x, .002, z + 1]);
+    }
+    ctx.strokeStyle = css(look.fog.map(c => c * .5), .55); ctx.stroke();
+    if (inside) {
+      ctx.beginPath(); ctx.lineWidth = 3;
+      for (const key of keys) { const [x, z] = key.split(',').map(Number); if (Math.hypot(x + .5 - eye[0], z + .5 - eye[2]) < 7) { line(ctx, cam, [x, .998, z], [x + 1, .998, z]); line(ctx, cam, [x, .998, z], [x, .998, z + 1]); } }
+      ctx.strokeStyle = css(look.fog.map(c => c * .4), .7); ctx.stroke(); ctx.lineWidth = 1;
+    }
   }
   decals(ctx, cam, s, look, lantern, shown, density, now, reduced, m);
 
@@ -336,11 +361,14 @@ export function roomScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
     const d = Math.hypot(...sub(panel.c, eye));
     items.push({ d, draw: () => {
       let colour = null, n = 0;
-      for (const face of panel.subs) { const pts = clipped(cam, face.pts, w, h); if (!pts) continue; const c = paint(face, pts); colour = colour ? colour.map((v, i) => v + c[i]) : c; n++; }
-      if (colour && d < 6.5) material(ctx, cam, panel, look.style, colour.map(v => v / n), 1 - d / 6.5);
+      if (light) { if (d < 16) { const face = panel.subs[3]; colour = mix3(shadeAt(face, 0), shadeAt(face, 1), .5); n = 1; } }   // the wall itself is already drawn; its lines need its colour
+      else for (const face of panel.subs) { const pts = clipped(cam, face.pts, w, h); if (!pts) continue; const c = paint(face, pts); colour = colour ? colour.map((v, i) => v + c[i]) : c; n++; }
+      // The material's lines fade out by 6.5 units; with ?full=detail a fainter set carries on to 16.
+      const strength = detail ? Math.max(1 - d / 6.5, .35 * (1 - d / 16)) : d < 6.5 ? 1 - d / 6.5 : 0;
+      if (colour && strength > 0) material(ctx, cam, panel, look.style, colour.map(v => v / n), strength);
     } });
   }
-  if (overhead) for (const face of g.tops) items.push({ d: Math.hypot(...sub(face.c, eye)) - .02, draw: () => { const pts = clipped(cam, face.pts, w, h); if (pts) paint(face, pts); } });
+  if (overhead && !light) for (const face of g.tops) items.push({ d: Math.hypot(...sub(face.c, eye)) - .02, draw: () => { const pts = clipped(cam, face.pts, w, h); if (pts) paint(face, pts); } });
   s.gems.forEach((gem, i) => {
     if (gem.got || !shown(`${Math.floor(gem.x)},${Math.floor(gem.y)}`)) return;
     const centre = [gem.x, .44 + (reduced ? 0 : Math.sin(now * .0026 + i * 2) * .035), gem.y];
@@ -369,15 +397,15 @@ function decals(ctx, cam, s, look, lantern, shown, density, now, reduced, m) {
   const glowEnd = s.phase === 'won' && m.endAt !== null ? ease((now - m.endAt) / 2000) : 0;
   const pad = [];
   for (let i = 0; i <= 20; i++) { const t = i / 20 * TAU; pad.push(cam.project([1.5 + Math.cos(t) * .3, .004, 1.5 + Math.sin(t) * .3])); }
-  if (pad.every(Boolean)) { ctx.strokeStyle = css(look.chalk, .35 * Math.exp(-Math.hypot(1.5 - cam.eye[0], 1.5 - cam.eye[2]) * density)); ctx.beginPath(); pad.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke(); }
-  for (let i = 0; i < s.trail.length; i += 2) {
+  if (pad.every(Boolean)) { ctx.strokeStyle = css(look.chalk, .35 * Math.exp(-Math.hypot(1.5 - cam.eye[0], 1.5 - cam.eye[2]) * density)); ctx.beginPath(); pad.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.stroke(); }
+  for (let i = 0; i < s.trail.length; i += wants(ctx, 'trail') ? 1 : 2) {
     const [x, z] = s.trail[i]; if (!shown(`${Math.floor(x)},${Math.floor(z)}`)) continue;
     const p = cam.project([x, .003, z]); if (!p) continue;
     const near = Math.max(0, 1 - Math.hypot(x - lantern.p[0], z - lantern.p[2]) / lantern.range), lit = clamp(look.ambient[0] * 2.4 + near, 0, 1);
     const alpha = Math.max(lit * .4, glowEnd * .9) * Math.exp(-p[2] * density), r = Math.max(.6, cam.focal * .016 / p[2]);
     if (alpha < .02) continue;
     ctx.fillStyle = css(glowEnd ? mix3(look.chalk, [255, 255, 255], glowEnd * .3) : look.chalk, alpha);
-    ctx.beginPath(); ctx.ellipse(p[0], p[1], r, r * .45, 0, 0, TAU); ctx.fill();
+    ctx.z = p[2]; ctx.beginPath(); ctx.ellipse(p[0], p[1], r, r * .45, 0, 0, TAU); ctx.fill();
   }
 }
 
@@ -387,7 +415,7 @@ function crystal(ctx, cam, c, spin, density, w, h) {
   const top = [c[0], c[1] + .18, c[2]], bottom = [c[0], c[1] - .15, c[2]], fog = Math.exp(-Math.hypot(...sub(c, cam.eye)) * density * .55);
   const glowAt = cam.project(c);
   if (glowAt) {
-    const r = cam.focal * (cam.eye[1] > 1 ? 1.1 : .55) / glowAt[2]; ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const r = cam.focal * (cam.eye[1] > 1 ? 1.1 : .55) / glowAt[2]; ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.z = glowAt[2];   // z: how far from the lens, for the depth test on the card
     const halo = ctx.createRadialGradient(glowAt[0], glowAt[1], 0, glowAt[0], glowAt[1], r); halo.addColorStop(0, css(CRYSTAL, .38 * fog)); halo.addColorStop(.35, css(CRYSTAL, .12 * fog)); halo.addColorStop(1, css(CRYSTAL, 0));
     ctx.fillStyle = halo; ctx.fillRect(glowAt[0] - r, glowAt[1] - r, r * 2, r * 2); ctx.restore();
   }
@@ -429,7 +457,7 @@ function door(ctx, cam, s, c, n, density, now, reduced, w, h) {
   for (let i = 0; i < 3; i++) { p = quad(-.12 + i * .09 - .025, -.12 + i * .09 + .025, .8, .835, .02); if (p) fillPoly(ctx, p, i < s.collected ? css(mix3([4, 4, 6], CRYSTAL, Math.max(fog, .6))) : shade([40, 46, 36])); }
   if (open) {
     const mid = cam.project(at(0, .4, .2));
-    if (mid) { const r = cam.focal * .9 / mid[2], g = ctx.createRadialGradient(mid[0], mid[1], 0, mid[0], mid[1], r); g.addColorStop(0, css(EXIT_OPEN, .32 * open * fog)); g.addColorStop(1, css(EXIT_OPEN, 0)); ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.fillRect(mid[0] - r, mid[1] - r, r * 2, r * 2); ctx.restore(); }
+    if (mid) { const r = cam.focal * .9 / mid[2], g = ctx.createRadialGradient(mid[0], mid[1], 0, mid[0], mid[1], r); g.addColorStop(0, css(EXIT_OPEN, .32 * open * fog)); g.addColorStop(1, css(EXIT_OPEN, 0)); ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.z = mid[2]; ctx.fillStyle = g; ctx.fillRect(mid[0] - r, mid[1] - r, r * 2, r * 2); ctx.restore(); }
   }
 }
 
@@ -440,7 +468,7 @@ function lamp(ctx, cam, l, rgb, inside, density) {
     const pts = disc.map(p => cam.project(p)); if (pts.every(Boolean)) fillPoly(ctx, pts, css(mix3([20, 18, 14], rgb.map(v => 120 + v * 120), fog)));
   }
   const p = cam.project([l.p[0], .97, l.p[2]]); if (!p || p[2] < .35) return;
-  const r = Math.min(cam.focal * .42 / p[2], cam.focal * .7); ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const r = Math.min(cam.focal * .42 / p[2], cam.focal * .7); ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.z = p[2];
   const g = ctx.createRadialGradient(p[0], p[1], 0, p[0], p[1], r); g.addColorStop(0, css(rgb.map(v => v * 255), .3 * fog * Math.min(1, k))); g.addColorStop(1, css(rgb.map(v => v * 255), 0));
   ctx.fillStyle = g; ctx.fillRect(p[0] - r, p[1] - r, r * 2, r * 2); ctx.restore();
 }
@@ -471,15 +499,15 @@ function wardenFigure(ctx, cam, s, m, lantern, wardenLamp, look, density, now, r
     const e = [wd.x + fx * (.13 + sway * .85) + side[0] * .04 * k, .87, wd.y + fz * (.13 + sway * .85) + side[2] * .04 * k];
     if (dot([fx, 0, fz], sub(cam.eye, e)) <= 0) continue;
     const p = cam.project(e); if (!p) continue;
-    const r = Math.max(.8, cam.focal * .014 / p[2]); ctx.fillStyle = css(eyeColour, Math.max(fog, .5)); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, TAU); ctx.fill();
+    const r = Math.max(.8, cam.focal * .014 / p[2]); ctx.z = p[2]; ctx.fillStyle = css(eyeColour, Math.max(fog, .5)); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, TAU); ctx.fill();
   }
   const lp = cam.project(wardenLamp.p);
   if (lp) {
     const flicker = reduced ? 1 : .85 + Math.sin(now * .03) * .08 + Math.sin(now * .071) * .07, r = cam.focal * .5 / lp[2];
-    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.z = lp[2];
     const g = ctx.createRadialGradient(lp[0], lp[1], 0, lp[0], lp[1], r); g.addColorStop(0, css(WARDEN_LAMP, .55 * flicker * Math.max(fog, .4))); g.addColorStop(.2, css(WARDEN_LAMP, .16 * flicker * Math.max(fog, .4))); g.addColorStop(1, css(WARDEN_LAMP, 0));
     ctx.fillStyle = g; ctx.fillRect(lp[0] - r, lp[1] - r, r * 2, r * 2); ctx.restore();
-    ctx.fillStyle = css([255, 230, 180], Math.max(fog, .5)); ctx.fillRect(lp[0] - Math.max(1, r * .05), lp[1] - Math.max(1.5, r * .08), Math.max(2, r * .1), Math.max(3, r * .16));
+    ctx.z = lp[2]; ctx.fillStyle = css([255, 230, 180], Math.max(fog, .5)); ctx.fillRect(lp[0] - Math.max(1, r * .05), lp[1] - Math.max(1.5, r * .08), Math.max(2, r * .1), Math.max(3, r * .16));
   }
 }
 

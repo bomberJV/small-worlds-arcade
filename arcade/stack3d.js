@@ -13,6 +13,9 @@ const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const css = (c, a = 1) => `rgba(${Math.round(clamp(c[0], 0, 255))},${Math.round(clamp(c[1], 0, 255))},${Math.round(clamp(c[2], 0, 255))},${a})`;
+// Stage 2 (hub #536): on the graphics card the scene can drop some compromises of the 2D drawing, each behind its own
+// switch (?full=order,shadow; see gpu.js). A 2D context has no `full`, so it keeps drawing as before.
+const wants = (ctx, name) => ctx.full?.has(name) === true;
 const hsl = (h, s, l) => { s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = n => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)); return [f(0) * 255, f(8) * 255, f(4) * 255]; };
 
 // Each stage's sky and light. Sun directions point toward the light.
@@ -57,7 +60,7 @@ function box(ctx, cam, sky, light, pts, colour, { glow = 0, edge = true, alpha =
   }
   ctx.globalAlpha = alpha;
   for (const f of faces) {
-    ctx.beginPath(); f.s.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
+    ctx.beginPath(); f.s.forEach((q, i) => i ? ctx.lineTo(q[0], q[1], q[2]) : ctx.moveTo(q[0], q[1], q[2])); ctx.closePath();   // the third number is the depth, used on the card
     ctx.fillStyle = css(f.colour); ctx.strokeStyle = css(f.colour); ctx.fill(); ctx.stroke();
     if (edge && f.top) { ctx.strokeStyle = css(f.colour.map(v => v * 1.18 + 18), .7); ctx.stroke(); }
   }
@@ -111,16 +114,21 @@ export function stackScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   const cam = camera(eye, target, focal, w / 2, h / 2 + (w < h ? h * .04 : 0));
 
   backdrop(ctx, w, h, cam, sky, light, night, now, reduced);
+  // On the card, ?full=order draws with a depth buffer: every building, slab and offcut hides exactly what is behind it,
+  // and clouds are hidden only where something is in front of them, instead of the whole cloud being drawn before or after the tower.
+  const deep = wants(ctx, 'order');
+  if (deep) ctx.depth('write', NEAR, 400);
   // The city, then the building the tower stands on.
   const fogOf = p => clamp(Math.hypot(p[0] - eye[0], p[2] - eye[2]) / 60, 0, .85);
   const items = CITY.map(b => ({ b, d: Math.hypot(b.x - eye[0], b.z - eye[2]) })).sort((a, b) => b.d - a.d);
+  const lit = [];   // buildings with lit windows, drawn after the solids when there is a depth buffer
   for (const { b } of items) {
     const colour = mix3(hsl(196 + b.tone * 40, 14, 30 + b.tone * 16), [34, 38, 58], night * .6);
     box(ctx, cam, sky, light, corners(b.x, GROUND, b.z, b.w, b.h, b.d), colour, { edge: false, fog: fogOf([b.x, 0, b.z]) });
-    if (night > .05) windows(ctx, cam, b, night);
+    if (night > .05) { if (deep) lit.push(b); else windows(ctx, cam, b, night); }
   }
   box(ctx, cam, sky, light, corners(0, GROUND, 0, 6.4, ROOF - GROUND - .02, 6.4), mix3([120, 126, 130], [44, 48, 70], night), { edge: false });
-  windows(ctx, cam, { x: 0, z: 0, w: 6.4, d: 6.4, h: ROOF - GROUND, lit: .9 }, night, 5);
+  if (!deep) windows(ctx, cam, { x: 0, z: 0, w: 6.4, d: 6.4, h: ROOF - GROUND, lit: .9 }, night, 5);
   box(ctx, cam, sky, light, corners(0, ROOF - .02, 0, 6.8, .14, 6.8), mix3([150, 154, 150], [64, 68, 96], night), { edge: true });
 
   // Clouds behind the tower, the tower, then clouds in front.
@@ -128,11 +136,21 @@ export function stackScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
   if (!reduced) m.drift = (m.drift || 0) + dt * (.25 + Math.abs(m.wind) * 4);
   const cloudItems = CLOUDS.map(c => { const x = ((c.x + (m.drift || 0) + 30) % 60 + 60) % 60 - 30; return { c, x, d: Math.hypot(x - eye[0], c.z - eye[2]) }; });
   const towerD = Math.hypot(eye[0], eye[2]);
-  cloudItems.filter(it => it.d >= towerD).sort((a, b) => b.d - a.d).forEach(it => cloud(ctx, cam, it, sky, night));
-  tower(ctx, cam, s, sky, light, now, reduced, m, night);
-  cloudItems.filter(it => it.d < towerD).sort((a, b) => b.d - a.d).forEach(it => cloud(ctx, cam, it, sky, night, .8));
+  if (deep) {
+    tower(ctx, cam, s, sky, light, now, reduced, m, night, 'solid');
+    ctx.depth('test');
+    for (const b of lit) windows(ctx, cam, b, night, 0, true);
+    windows(ctx, cam, { x: 0, z: 0, w: 6.4, d: 6.4, h: ROOF - GROUND, lit: .9 }, night, 5, true);
+    tower(ctx, cam, s, sky, light, now, reduced, m, night, 'glass');
+    cloudItems.sort((a, b) => b.d - a.d).forEach(it => cloud(ctx, cam, it, sky, night, it.d < towerD ? .8 : 1));
+    ctx.depth('off'); ctx.z = 0;
+  } else {
+    cloudItems.filter(it => it.d >= towerD).sort((a, b) => b.d - a.d).forEach(it => cloud(ctx, cam, it, sky, night));
+    tower(ctx, cam, s, sky, light, now, reduced, m, night);
+    cloudItems.filter(it => it.d < towerD).sort((a, b) => b.d - a.d).forEach(it => cloud(ctx, cam, it, sky, night, .8));
+  }
 
-  overlay(ctx, w, h, s, m, now, reduced, night);
+  overlay(ctx.present?.() ?? ctx, w, h, s, m, now, reduced, night);   // on the card: its picture is copied in first
 }
 
 function backdrop(ctx, w, h, cam, sky, light, night, now, reduced) {
@@ -162,7 +180,7 @@ function backdrop(ctx, w, h, cam, sky, light, night, now, reduced) {
   }
 }
 
-function windows(ctx, cam, b, night, rows = 0) {
+function windows(ctx, cam, b, night, rows = 0, deep = false) {
   // At night, a few lit windows on the faces toward you.
   const levels = rows || Math.max(1, Math.floor(b.h / .8)), x0 = b.x - b.w / 2, z0 = b.z - b.d / 2;
   const faces = [[[x0, z0 + b.d + .01], [1, 0], [0, 0, 1]], [[x0 + b.w + .01, z0], [0, 1], [1, 0, 0]], [[x0, z0 - .01], [1, 0], [0, 0, -1]], [[x0 - .01, z0], [0, 1], [-1, 0, 0]]];
@@ -173,13 +191,22 @@ function windows(ctx, cam, b, night, rows = 0) {
       if (((r * 7 + c * 13 + Math.floor(b.lit * 97)) % 5) > 1) continue;
       const p = cam.project([ox + ux * (c + .5) * span / cols, GROUND + (r + .5) * (b.h - .3) / levels + .15, oz + uz * (c + .5) * span / cols]); if (!p) continue;
       const size = Math.max(.8, cam.focal * .1 / p[2]);
-      ctx.fillStyle = `rgba(255,214,140,${.8 * night})`; ctx.fillRect(p[0] - size / 2, p[1] - size / 2, size, size * 1.3);
+      ctx.fillStyle = `rgba(255,214,140,${.8 * night})`;
+      if (deep) {
+        // On the card the window is a quad lying in the face, so the depth test is right across it (a screen rectangle at one depth is not).
+        const k = size / cam.focal * p[2], cx = ox + ux * (c + .5) * span / cols, cz = oz + uz * (c + .5) * span / cols, y = GROUND + (r + .5) * (b.h - .3) / levels + .15;
+        const q = [[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, v]) => cam.project([cx + ux * a * k / 2, y + v * k * .65, cz + uz * a * k / 2]));
+        if (q.every(Boolean)) { ctx.beginPath(); q.forEach((e, i) => i ? ctx.lineTo(e[0], e[1], e[2]) : ctx.moveTo(e[0], e[1], e[2])); ctx.closePath(); ctx.fill(); }
+        continue;
+      }
+      ctx.z = p[2]; ctx.fillRect(p[0] - size / 2, p[1] - size / 2, size, size * 1.3);
     }
   }
 }
 
 function cloud(ctx, cam, it, sky, night, alpha = 1) {
   const c = it.c, p = cam.project([it.x, c.y, c.z]); if (!p) return;
+  ctx.z = p[2];
   const r = cam.focal * c.s / p[2]; if (p[0] + r * 1.6 < 0 || p[0] - r * 1.6 > ctx.canvas.width || p[1] + r < 0) return;
   const colour = mix3([252, 250, 244], [70, 74, 108], night);
   for (let k = 0; k < 4; k++) {
@@ -192,22 +219,29 @@ function cloud(ctx, cam, it, sky, night, alpha = 1) {
 
 // The tower: each slab coloured by its height, the lean in Sway, the slab you are moving, its shadow
 // on the top, falling offcuts, and a ripple on a perfect drop.
-function tower(ctx, cam, s, sky, light, now, reduced, m, night) {
+// `phase`: 'all' draws everything in order (the 2D drawing); with a depth buffer (?full=order) it is called twice, 'solid'
+// for what hides what is behind it and 'glass' for what is seen through (shadow, outlines, glows, fading offcuts).
+function tower(ctx, cam, s, sky, light, now, reduced, m, night, phase = 'all') {
+  const solid = phase !== 'glass', glass = phase !== 'solid';
   const n = s.blocks.length, lean = i => n > 1 ? s.sway * Math.pow(i / (n - 1), 1.3) : 0;
+  if (solid && wants(ctx, 'shadow')) towerShadow(ctx, cam, s, light, lean);
   const colourOf = i => hsl(78 + i * 7, 52, 58);
   const behind = [], front = [];
   for (const p of s.pieces) (dot(sub([p.x, 0, p.z], [0, 0, 0]), norm([cam.eye[0], 0, cam.eye[2]])) < 0 ? behind : front).push(p);
-  const piece = p => box(ctx, cam, sky, light, corners(p.x, p.y, p.z, p.w, H, p.d, { axis: p.w < p.d || p.whole && s.axis === 'z' ? 'x' : 'z', angle: (p.side || 1) * p.spin * .8 * (1 - ease(p.settle || 0)) }), colourOf(n), { alpha: clamp(p.life, 0, 1) });
+  const piece = p => {
+    const whole = clamp(p.life, 0, 1) >= 1; if (phase === 'solid' ? !whole : phase === 'glass' ? whole : false) return;
+    box(ctx, cam, sky, light, corners(p.x, p.y, p.z, p.w, H, p.d, { axis: p.w < p.d || p.whole && s.axis === 'z' ? 'x' : 'z', angle: (p.side || 1) * p.spin * .8 * (1 - ease(p.settle || 0)) }), colourOf(n), { alpha: clamp(p.life, 0, 1) });
+  };
   behind.forEach(piece);
   // Bottom to top; at night each slab's top edge glows as it is laid, so the tower reads as a column of light.
   s.blocks.forEach((b, i) => {
     const x = b.x + lean(i), z = b.z + lean(i);
-    box(ctx, cam, sky, light, corners(x, i * H, z, b.w, H, b.d), colourOf(i), { glow: night * .18 });
-    if (night < .05 || !i) return;
+    if (solid) box(ctx, cam, sky, light, corners(x, i * H, z, b.w, H, b.d), colourOf(i), { glow: night * .18 });
+    if (!glass || night < .05 || !i) return;
     const y = (i + 1) * H, q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => cam.project([x + a * b.w / 2, y, z + c * b.d / 2]));
     if (!q.every(Boolean)) return;
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineWidth = 1.5;
-    ctx.beginPath(); q.forEach((p, k) => k ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+    ctx.beginPath(); q.forEach((p, k) => k ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath();
     ctx.strokeStyle = css(colourOf(i).map(v => v * .8), .55 * night); ctx.stroke(); ctx.restore();
   });
   const topBlock = s.blocks.at(-1), ty = n * H, tx = topBlock.x + s.sway, tz = topBlock.z + s.sway;
@@ -215,22 +249,72 @@ function tower(ctx, cam, s, sky, light, now, reduced, m, night) {
     const mv = s.moving;
     // The moving slab's shadow on the top: where the light falls, it shows what you would keep.
     const ox = [Math.max(mv.x - mv.w / 2, tx - topBlock.w / 2), Math.min(mv.x + mv.w / 2, tx + topBlock.w / 2)], oz = [Math.max(mv.z - mv.d / 2, tz - topBlock.d / 2), Math.min(mv.z + mv.d / 2, tz + topBlock.d / 2)];
-    if (ox[1] > ox[0] && oz[1] > oz[0] && s.phase !== 'ready') {
-      const q = [[ox[0], ty + .005, oz[0]], [ox[1], ty + .005, oz[0]], [ox[1], ty + .005, oz[1]], [ox[0], ty + .005, oz[1]]].map(p => cam.project(p));
-      if (q.every(Boolean)) { ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = 'rgba(10,20,30,.22)'; ctx.fill(); }
+    if (glass && ox[1] > ox[0] && oz[1] > oz[0] && s.phase !== 'ready') {
+      // ?full=shadow: the shadow is the one the slab throws along the stage's light onto the top (the slab's foot and its top, joined,
+      // cut to the block it falls on), as dark as that light's sun is of all of it; the fixed 22% rectangle lies wholly under the slab, so it never shows.
+      const share = wants(ctx, 'shadow') ? sunShare(light) : null;
+      let area = [[ox[0], oz[0]], [ox[1], oz[0]], [ox[1], oz[1]], [ox[0], oz[1]]];
+      if (share !== null) {
+        const lean = H / Math.max(.15, light.dir[1]), foot = [[mv.x - mv.w / 2, mv.z - mv.d / 2], [mv.x + mv.w / 2, mv.z - mv.d / 2], [mv.x + mv.w / 2, mv.z + mv.d / 2], [mv.x - mv.w / 2, mv.z + mv.d / 2]];
+        area = cutToRect(hull([...foot, ...foot.map(([x, z]) => [x - light.dir[0] * lean, z - light.dir[2] * lean])]), tx - topBlock.w / 2, tx + topBlock.w / 2, tz - topBlock.d / 2, tz + topBlock.d / 2);
+      }
+      const q = area.map(([x, z]) => cam.project([x, ty + .005, z]));
+      if (q.length > 2 && q.every(Boolean)) {
+        ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath();
+        ctx.fillStyle = share === null ? 'rgba(10,20,30,.22)' : `rgba(10,20,30,${(.1 + .4 * share).toFixed(3)})`; ctx.fill();
+      }
     }
     // A dotted outline of the top, lifted to the moving slab's height.
     const g = [[tx - topBlock.w / 2, ty + H, tz - topBlock.d / 2], [tx + topBlock.w / 2, ty + H, tz - topBlock.d / 2], [tx + topBlock.w / 2, ty + H, tz + topBlock.d / 2], [tx - topBlock.w / 2, ty + H, tz + topBlock.d / 2]].map(p => cam.project(p));
-    if (g.every(Boolean) && s.phase !== 'ready') { ctx.setLineDash([3, 4]); ctx.beginPath(); g.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.strokeStyle = night > .5 ? 'rgba(220,230,255,.55)' : 'rgba(255,255,240,.7)'; ctx.stroke(); ctx.setLineDash([]); }
-    if (s.phase !== 'ready') box(ctx, cam, sky, light, corners(mv.x, ty, mv.z, mv.w, H, mv.d), colourOf(n), { glow: .12 + (reduced ? 0 : Math.sin(now * .006) * .04) });
+    if (glass && g.every(Boolean) && s.phase !== 'ready') { ctx.setLineDash([3, 4]); ctx.beginPath(); g.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath(); ctx.strokeStyle = night > .5 ? 'rgba(220,230,255,.55)' : 'rgba(255,255,240,.7)'; ctx.stroke(); ctx.setLineDash([]); }
+    if (solid && s.phase !== 'ready') box(ctx, cam, sky, light, corners(mv.x, ty, mv.z, mv.w, H, mv.d), colourOf(n), { glow: .12 + (reduced ? 0 : Math.sin(now * .006) * .04) });
   }
   front.forEach(piece);
   // A ripple round the top on a perfect drop, brighter when the slab grows back.
-  if (s.last?.perfect && m.dropAt !== null && now - m.dropAt < 700 && !reduced) {
+  if (glass && s.last?.perfect && m.dropAt !== null && now - m.dropAt < 700 && !reduced) {
     const t = (now - m.dropAt) / 700, b = s.blocks.at(-1), y = (n - 1) * H + H, grow = .15 + t * 1.1, cx = b.x + s.sway, cz = b.z + s.sway;
     const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => cam.project([cx + a * (b.w / 2 + grow), y, cz + c * (b.d / 2 + grow)]));
-    if (q.every(Boolean)) { ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.lineWidth = s.last.grew ? 3 : 2; ctx.strokeStyle = s.last.grew ? `rgba(255,236,150,${1 - t})` : `rgba(255,255,255,${.85 * (1 - t)})`; ctx.stroke(); ctx.lineWidth = 1; }
+    if (q.every(Boolean)) { ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath(); ctx.lineWidth = s.last.grew ? 3 : 2; ctx.strokeStyle = s.last.grew ? `rgba(255,236,150,${1 - t})` : `rgba(255,255,255,${.85 * (1 - t)})`; ctx.stroke(); ctx.lineWidth = 1; }
   }
+}
+
+// ?full=shadow: the tower's own shadow on the rooftop it stands on, along the stage's light (the hull of every slab's corners
+// dropped along the light onto the roof), cut to the roof and as dark as the stage's sun is of all of its light.
+function towerShadow(ctx, cam, s, light, lean) {
+  const k = [-light.dir[0] / Math.max(.15, light.dir[1]), -light.dir[2] / Math.max(.15, light.dir[1])], y = ROOF + .125, points = [];
+  s.blocks.forEach((b, i) => {
+    const x = b.x + lean(i), z = b.z + lean(i);
+    for (const h of [i * H, (i + 1) * H]) for (const [a, c] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) points.push([x + a * b.w / 2 + k[0] * (h - y), z + c * b.d / 2 + k[1] * (h - y)]);
+  });
+  const q = cutToRect(hull(points), -3.4, 3.4, -3.4, 3.4).map(([x, z]) => cam.project([x, y, z]));
+  if (q.length < 3 || !q.every(Boolean)) return;
+  ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1], p[2]) : ctx.moveTo(p[0], p[1], p[2])); ctx.closePath();
+  ctx.fillStyle = `rgba(10,20,30,${(.1 + .4 * sunShare(light)).toFixed(3)})`; ctx.fill();
+}
+
+// The convex hull of points [x, z] (Andrew's monotone chain), and a convex polygon cut to a rectangle.
+function hull(points) {
+  const p = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]), turn = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = list => { const out = []; for (const q of list) { while (out.length > 1 && turn(out.at(-2), out.at(-1), q) <= 0) out.pop(); out.push(q); } out.pop(); return out; };
+  return [...half(p), ...half(p.reverse())];
+}
+function cutToRect(poly, x0, x1, z0, z1) {
+  const edges = [[0, 1, x0], [0, -1, -x1], [1, 1, z0], [1, -1, -z1]];   // axis, side, bound: keep side * (value - bound) >= 0
+  for (const [axis, side, bound] of edges) {
+    const out = [], inside = p => side * (p[axis] - (side > 0 ? bound : -bound)) >= 0;
+    poly.forEach((a, i) => {
+      const b = poly[(i + 1) % poly.length], ia = inside(a), ib = inside(b), at = side > 0 ? bound : -bound;
+      if (ia) out.push(a);
+      if (ia !== ib) { const t = (at - a[axis]) / (b[axis] - a[axis]); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+    });
+    poly = out; if (!poly.length) break;
+  }
+  return poly;
+}
+// The part of a stage's light that comes straight from the sun or moon, 0 to 1 (the rest is the sky's).
+function sunShare(light) {
+  const sun = (light.colour[0] + light.colour[1] + light.colour[2]) / 3 * .85 * Math.max(0, light.dir[1]), sky = (light.ambient[0] + light.ambient[1] + light.ambient[2]) / 3 + .25;
+  return sun / (sun + sky);
 }
 
 function overlay(ctx, w, h, s, m, now, reduced, night) {

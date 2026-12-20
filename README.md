@@ -2,7 +2,7 @@
 
 [![Tests](https://github.com/bomberJV/small-worlds-arcade/actions/workflows/tests.yml/badge.svg)](https://github.com/bomberJV/small-worlds-arcade/actions/workflows/tests.yml) · [Open it on brandonfhuang.com](https://brandonfhuang.com/projects/play/arcade/)
 
-Play Ring Runner, The Green Room and Sky Stack.
+Play ten original games, including a 3D maze, a lighthouse shooter and a robot boxing tournament. Earn 30 pieces for your island by reaching checkpoints across the arcade.
 
 From the repository root, run `python -m http.server 8000` and open [Small Worlds Arcade](http://localhost:8000/arcade/).
 

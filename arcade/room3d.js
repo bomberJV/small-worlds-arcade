@@ -1,3 +1,4 @@
+import { inks, sigils } from './garden.js';
 // The Green Room's scene: three floors of halls in real 3D, lit by ceiling lamps, your lantern,
 // the crystals' own glow, the exit and the warden's lamp. A camera that swoops down from a view of
 // the whole floor into your eyes, bobs as you walk, and rises back out when you escape.
@@ -387,6 +388,7 @@ export function roomScene(ctx, w, h, s, { now = 0, reduced = false } = {}) {
     let turn = ((want - m.facing + Math.PI) % TAU + TAU) % TAU - Math.PI; m.facing += turn * clamp(dt * 6, 0, 1);
     items.push({ d: Math.hypot(warden.x - eye[0], .5 - eye[1], warden.y - eye[2]), draw: () => wardenFigure(ctx, cam, s, m, lantern, wardenLamp, look, density, now, reduced, w, h) });
   }
+  gardenObjects(ctx,cam,s,items,shown,w,h,reduced);
   items.sort((a, b) => b.d - a.d).forEach(item => item.draw());
 
   overlay(ctx.present?.() ?? ctx, w, h, s, m, cam, look, spec, now, reduced, inside);   // on the card: its picture is copied in first
@@ -410,6 +412,122 @@ function decals(ctx, cam, s, look, lantern, shown, density, now, reduced, m) {
 }
 
 // A crystal: an elongated octahedron that turns, glows and lights the hall around it.
+// All the props use the hall camera, near-plane clipping and depth information.
+function gardenObjects(ctx,cam,s,items,shown,w,h,reduced) {
+  const t=reduced?0:s.elapsed, eye=cam.eye;
+  const add=(o,draw)=>{
+    if(!shown(Math.floor(o.x)+','+Math.floor(o.y))) return;
+    const d=Math.hypot(o.x-eye[0],o.y-eye[2],eye[1]-.4);
+    if(d>9&&eye[1]<1) return;
+    items.push({d,draw:()=>{
+      const faces=[];
+      function face(color,...points) {
+        const p=clipped(cam,points,w,h); if(!p)return;
+        faces.push({p,color,d:p.reduce((a,v)=>a+v[2],0)/p.length});
+      }
+      function vessel(x,z,y0,y1,r0,r1,n,colors) {
+        const point=(i,r,y)=>[x+Math.cos(TAU*i/n)*r,y,z+Math.sin(TAU*i/n)*r];
+        const lid=[];
+        for(let i=0;i<n;i++) {
+          const a=point(i,r1,y1),b=point(i+1,r1,y1);
+          face(colors[i%colors.length],point(i,r0,y0),point(i+1,r0,y0),b,a); lid.push(a);
+        }
+        face(colors[0],...lid);
+      }
+      ctx.save(); ctx.globalAlpha=eye[1]>1?1:Math.min(1,Math.max(.08,1.34-d*.14));
+      draw(face,vessel);
+      faces.sort((a,b)=>b.d-a.d).forEach(f=>fillPoly(ctx,f.p,f.color));
+      ctx.restore();
+    }});
+  };
+  for(const o of s.props) add(o,(face,vessel)=>{
+    const {x,y:z,seed}=o;
+    const metal=['#83523b','#ab7150','#73503a','#4d3732'];
+    if(o.kind===0) {
+      vessel(x,z,0,.18,.072,.108,8,metal);
+      vessel(x,z,.17,.2,.115,.115,8,['#e4b372','#b9814c','#76513a']);
+      for(let i=0;i<11;i++) {
+        const a=i*2.4+seed*5, r=.09+(i%4)*.037, h=.7-r*2+seed*.17;
+        const dx=Math.cos(a),dz=Math.sin(a),sway=Math.sin(t*1.6+i)*.012;
+        const root=[x,.18,z],tip=[x+dx*r+sway,h,z+dz*r],mid=[x+dx*r*.55,h+.035,z+dz*r*.55];
+        for(const sign of [-1,1]) {
+          const edge=[mid[0]+dz*.04*sign,h-.08,mid[2]-dx*.04*sign];
+          face(sign===1?'#75b867':'#2c7352',root,mid,edge);
+          face(sign===1?'#acd957':'#47975c',edge,mid,tip);
+        }
+        if(i%4===0) vessel(tip[0],tip[2],h,h+.044,.033,.009,4,['#ffc565','#ff7357']);
+      }
+    } else if(o.kind===1) {
+      for(let i=0;i<5;i++){
+        const a=i*2.4,px=x+.08*Math.cos(a),pz=z+.08*Math.sin(a),y=.17+i*.063+seed*.12;
+        vessel(px,pz,0,y,.049,.055,5,['#335386','#52769f','#15385e']);
+        vessel(px,pz,y,y+.1,.055,0,5,['#b4ebfc','#55c8ff','#72a2ce']);
+      }
+    } else {
+      vessel(x,z,0,1,.07,.07,9,metal);
+      for(const y of [.05,.24,.74,.93])vessel(x,z,y,y+.04,.094,.094,9,['#ffd083','#96553c','#f67939']);
+      vessel(x,z,.41,.57,.08,.08,9,['#ffcb77','#ff7044']);
+    }
+  });
+  for(const p of s.plates) add(p,(face,vessel)=>{
+    const {x,y:z,i}=p, lit=s.order.indexOf(i)<s.notes;
+    const ink=lit?'#ccff70':inks[i];
+    vessel(x,z,.003,.039,.35,.32,12,['#35444b','#876646','#443a2e']);
+    vessel(x,z,.04,.052,.286,.286,12,[ink]); vessel(x,z,.052,.055,.25,.25,12,['#142433']);
+    // Matching symbols hover over the three brass disks.
+    const cy=.35+.025*Math.sin(3*t+i),center=[x,cy,z];
+    const at=(u,v)=>[x+cam.r[0]*u,cy+v,z+cam.r[2]*u];
+    for(let j=0;j<24;j++) {
+      const vertex=k=>{
+        const a=k*TAU/24-Math.PI/2;
+        const r=i===2?(k%4===0?.146:.065):i===0?(k%3===0?.134:.089):.114;
+        return at(Math.cos(a)*r,Math.sin(a)*r);
+      };
+      face(ink,center,vertex(j),vertex(j+1));
+    }
+    if(i===1) {
+      const arc=Array.from({length:16},(_,k)=>at(.041+Math.cos(k*TAU/16)*.092,.022+Math.sin(k*TAU/16)*.092));
+      face('#23384a',...arc.map(q=>q.map((v,k)=>v-cam.f[k]*.004)));
+    }
+  });
+  for(const b of s.beetles) add(b,(face,vessel)=>{
+    const {x,y:z}=b, asleep=s.solved||s.stun>0;
+    const angle=Math.atan2(b.dy,b.dx)+(Math.sin(b.t)>0?Math.PI:0);
+    const at=(u,y,v)=>[x+Math.cos(angle)*u-Math.sin(angle)*v,y,z+Math.sin(angle)*u+Math.cos(angle)*v];
+    for(let i=-1;i<=1;i++) for(const j of [-1,1]){
+      const l=i*.08+.022*Math.cos(t*17+i*3+j)*(asleep?0:1);
+      face('#2d262c',at(i*.06,.07,.04*j),at(l,.13,.15*j),at(l+.039,.094,.15*j));
+      face('#bc7754',at(l,.13,.15*j),at(l+.039,.094,.15*j),at(i*.11,.01,.21*j));
+    }
+    vessel(x,z,.042,.125,.11,.149,8,['#222537','#35364b']);
+    vessel(x,z,.125,.211,.149,.054,8,asleep?['#5f766e','#57747a']:['#e54933','#fa8153','#862e34','#a33b23']);
+    vessel(x,z,.212,.235,.053,.039,6,[asleep?'#a7fbea':'#fff899']);
+    for(const j of [-1,1])face('#ffed8c',at(.14,.12,.02*j),at(.135,.16,.07*j),at(.114,.117,.096*j));
+  });
+  const route=s.pulseTime>0?s.path:[];
+  for(const p of route) add(p,(_,vessel)=>vessel(p.x,p.y,.01,.042,.09,.045,6,['#e1ff91','#52ffa8']));
+  const n=route.length?Math.min(route.length-1,(4.8-s.pulseTime)*2):0, i=Math.floor(n), a=route[i],b=route[i+1]||a;
+  const moth=a?{x:mix(a.x,b.x,n-i),y:mix(a.y,b.y,n-i)}:{x:2.82+.12*Math.sin(t*1.1),y:1.68+.19*Math.cos(t*.8)};
+  if(Math.hypot(moth.x-s.x,moth.y-s.y)>.28) add(moth,(face,vessel)=>{
+    const {x,y:z}=moth,y=.57+.05*Math.sin(t*2.7);
+    vessel(x,z,y-.058,y+.052,.01,.027,6,['#ffec9a','#ff9541']);
+    for(const j of [-1,1]){
+      const at=(l,v,q)=>[x+cam.r[0]*l*j+cam.f[0]*q,y+v,z+cam.r[2]*l*j+cam.f[2]*q];
+      const f=Math.sin(t*17)*.08;
+      face('#ffab36',at(0,0,0),at(.101,.032,f),at(.125,.117,f),at(.05,.076,f*.4));
+      face('#ffe58b',at(0,0,0),at(.059,.059,f*.48),at(.109,.102,f));
+      face('#f98747',at(0,-.03,0),at(.067,-.064,f),at(.092,.018,f),at(0,.02,0));
+    }
+    const p=cam.project([x,y,z]);
+    if(p) {
+      const r=cam.focal*.34/p[2];ctx.z=p[2];
+      const g=ctx.createRadialGradient(p[0],p[1],0,p[0],p[1],r);
+      g.addColorStop(0,'rgba(255,202,68,.4)');g.addColorStop(1,'rgba(255,196,60,0)');
+      ctx.fillStyle=g;ctx.fillRect(p[0]-r,p[1]-r,2*r,2*r);
+    }
+  });
+}
+
 function crystal(ctx, cam, c, spin, density, w, h) {
   const ring = [0, 1, 2, 3].map(i => { const t = spin + i * Math.PI / 2; return [c[0] + Math.cos(t) * .085, c[1], c[2] + Math.sin(t) * .085]; });
   const top = [c[0], c[1] + .18, c[2]], bottom = [c[0], c[1] - .15, c[2]], fog = Math.exp(-Math.hypot(...sub(c, cam.eye)) * density * .55);
@@ -533,6 +651,17 @@ function overlay(ctx, w, h, s, m, cam, look, spec, now, reduced, inside) {
   ctx.strokeStyle = look.map + '80'; ctx.beginPath(); s.trail.forEach(([x, y], i) => i ? ctx.lineTo(ox + x * cell, oy + y * cell) : ctx.moveTo(ox + x * cell, oy + y * cell)); ctx.stroke();
   for (const gem of s.gems) if (!gem.got && known(Math.floor(gem.x), Math.floor(gem.y))) { ctx.fillStyle = css(CRYSTAL); ctx.fillRect(ox + gem.x * cell - 1.5, oy + gem.y * cell - 1.5, 3, 3); }
   if (known(Math.floor(s.exit.x), Math.floor(s.exit.y))) { ctx.fillStyle = s.collected === 3 ? css(EXIT_OPEN) : '#8c9484'; ctx.fillRect(ox + s.exit.x * cell - 2, oy + s.exit.y * cell - 2, 4, 4); }
+  for (const p of s.plates) {
+    ctx.fillStyle = s.order.indexOf(p.i)<s.notes ? '#cbff6f' : inks[p.i];
+    ctx.fillRect(ox+p.x*cell-1.6,oy+p.y*cell-1.6,3.2,3.2);
+  }
+  if (s.pulseTime>0) {
+    ctx.fillStyle='#7effcd';
+    for (const p of s.path) ctx.fillRect(ox+p.x*cell-1,oy+p.y*cell-1,2,2);
+  }
+  if(!s.solved) for (const p of s.beetles) if(known(Math.floor(p.x),Math.floor(p.y))){
+    ctx.fillStyle=s.stun>0?'#99faff':'#ff6038'; ctx.fillRect(ox+p.x*cell-1.4,oy+p.y*cell-1.4,2.8,2.8);
+  }
   // The warden shows only when it is in sight of you or of the hall you are in.
   if (s.warden && inSight(s.grid, s.x, s.y, s.warden.x, s.warden.y)) { ctx.fillStyle = s.warden.hunting ? '#ff5a46' : '#ffad6e'; ctx.beginPath(); ctx.arc(ox + s.warden.x * cell, oy + s.warden.y * cell, 2.4, 0, TAU); ctx.fill(); }
   const dx = Math.cos(s.a), dy = Math.sin(s.a);
@@ -559,6 +688,19 @@ function overlay(ctx, w, h, s, m, cam, look, spec, now, reduced, inside) {
   ctx.fillStyle = s.winded ? 'rgba(255,120,100,.8)' : s.sprinting ? 'rgba(240,250,210,.95)' : 'rgba(220,230,200,.6)'; ctx.fillRect(bx, y0 - 6, bw * s.stamina, 4);
   ctx.font = `600 9px ui-monospace, monospace`; ctx.fillStyle = 'rgba(220,230,200,.6)'; ctx.fillText(s.winded ? 'WINDED' : 'RUN', bx, y0 + 8);
 
+  const py=small?h-56:h-66;
+  ctx.fillStyle='rgba(9,16,20,.85)';ctx.fillRect(12,py-16,205,25);
+  ctx.font='bold 11px ui-monospace,monospace'; ctx.textAlign='left';
+  if(s.solved) {
+    ctx.fillStyle='#d2fa8e';ctx.fillText('OPEN  /  SHIELDS '+s.wards,21,py);
+  } else s.order.forEach((id,i)=>{
+    ctx.fillStyle=i<s.notes?'#bcff9a':inks[id];
+    ctx.fillText((i<s.notes?'✓ ':i===s.notes?'› ':'  ')+sigils[id],19+i*67,py);
+  });
+  if(s.pulseTime>0) {
+    ctx.strokeStyle='rgba(109,255,205,.45)';ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(w/2,h/2,(4.8-s.pulseTime)*w*.73,0,TAU);ctx.stroke();
+  }
   // The floor's title, as it begins.
   if (m.titleAt !== null && now - m.titleAt < 3000 && s.phase === 'playing') {
     const t = (now - m.titleAt) / 3000, a = Math.min(1, t * 5, (1 - t) * 3.5), y = h * (small ? .3 : .36);

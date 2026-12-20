@@ -1,3 +1,4 @@
+import { games } from '../arcade/games.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,7 +11,8 @@ const block = source.match(/const copy = (\{[\s\S]*?\r?\n\});/);
 const copy = Function(`return (${block[1]});`)();
 
 test('every cartridge has its title, intro, controls, hint, canvas label and rules', () => {
-  assert.deepEqual(Object.keys(copy), ['flight', 'maze', 'stack']);
+  Object.assign(copy,games);
+  assert.deepEqual(Object.keys(copy), ['flight','maze','stack','pass','lunar','harbor','prism','pool','vault','fight']);
   for (const [game, text] of Object.entries(copy)) {
     for (const field of ['title', 'eyebrow', 'opening', 'intro', 'controls', 'hint', 'canvas', 'rules']) {
       assert.equal(typeof text[field], 'string', `${game}.${field}`);

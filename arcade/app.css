@@ -5,3 +5,63 @@ html.game-expanded{overflow:hidden}.game-column.expanded{position:fixed;inset:0;
 
 /* Sky Stack plays against a bright sky; a dark plate keeps the readout legible in every game. */
 #game-hud{background:rgba(9,15,12,.62);padding:3px 9px;border-radius:3px}
+
+
+/* The same playable scenes supply all ten covers. */
+.arcade-bar,.island-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.arcade-bar{margin-bottom:14px;scroll-margin-top:90px}
+.arcade-bar button,.milestones button,.island-tools button,.island-tools select,#close-island{font-size:13px;min-height:42px}
+.cartridges{grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.cartridges>button{display:block;overflow:hidden;padding:0;transition:transform .2s ease}
+.cartridges>button canvas{display:block;width:100%;height:auto;aspect-ratio:16 / 9;pointer-events:none}
+.cartridges>button>span:nth-child(2){padding:13px 12px;gap:6px}
+.cartridges strong{font:clamp(16px,1.55vw,23px)/1.08 Georgia,serif;letter-spacing:-.5px}
+.cartridges small{font-size:9px;letter-spacing:.06em}
+.cartridges em{display:block;font:10px/1.4 ui-monospace,monospace}
+@media(hover:hover) and (prefers-reduced-motion:no-preference){.cartridges>button:hover{transform:translateY(-4px)}}
+#game-area{scroll-margin-top:78px}
+.game-shell .stage [hidden],.mobile-controls button[hidden]{display:none}
+#crate-toast{position:absolute;left:50%;bottom:14%;transform:translateX(-50%);padding:7px 12px;font:600 11px/1.3 ui-monospace,monospace;color:var(--ink);background:var(--panel);border:1px solid var(--lime);pointer-events:none;white-space:nowrap;z-index:2}
+.milestones{padding:14px 0;border-top:1px solid var(--line);grid-column:1/-1}
+.milestones ul{list-style:none;margin:8px 0 14px;padding:0;font-size:12px;line-height:1.8}
+#island{background:var(--panel);color:var(--ink);border:1px solid var(--line);padding:clamp(14px,4vw,26px);overflow:auto}
+#island h2{font:32px Georgia,serif;margin:0 0 6px}
+#island p{font-size:13px;line-height:1.6}
+#land{display:block;width:100%;height:auto;margin:16px auto 10px;cursor:crosshair;touch-action:manipulation}
+#discovery{color:var(--lime)}
+#island .mono,.arcade-bar .mono,.milestones .mono{color:var(--muted);font:11px/1.4 ui-monospace,monospace;letter-spacing:.06em}
+#buildings{flex:1;min-width:108px;max-width:100%;color:var(--ink)}
+#island button{float:none}
+#island #close-island{float:right}
+.return-games{display:inline-block;padding:20px 0;font-size:14px}
+#touch-controls button{flex:0 1 60px;min-width:42px;max-width:74px;width:auto;margin-left:0}
+#touch-controls button.word{font:600 11px/1.1 ui-monospace,monospace;padding:4px 2px;letter-spacing:0}
+#touch-controls{flex-wrap:nowrap;gap:5px}
+#game-area #action{min-width:82px}
+@media(max-width:930px){
+  .cartridges{gap:7px}
+  .cartridges>button>span:nth-child(2){padding:10px 7px}
+  .cartridges small{font-size:8px}
+}
+@media(max-width:730px){
+  .cartridges{grid-template-columns:1fr 1fr}
+  .cartridges>button{display:flex;gap:0;height:82px}
+  .cartridges>button canvas{height:100%;width:38%;object-fit:cover}
+  .cartridges>button>span:nth-child(2){padding:4px 7px;gap:4px}
+  .cartridges strong{font-size:15px}
+  .cartridges small{font-size:7px;letter-spacing:0}
+  .cartridges em{font-size:9px}
+  .arcade-heading .intro{margin-top:14px}
+  .arcade-heading{margin-bottom:18px}
+  .game-shell .play-controls button{padding:7px 10px;min-width:0}
+  .game-overlay p{margin:0 0 12px;line-height:1.45}
+}
+@media(max-width:385px){.cartridges>button canvas{width:32%}.cartridges strong{font-size:14px}.cartridges small{font-size:6.7px}}
+@media(max-height:480px) and (orientation:landscape){
+  .game-overlay h2{margin:4px 0;font-size:24px}
+  .game-overlay p{font-size:11px;line-height:1.3;margin:4px}
+  .game-overlay .overlay-eyebrow,.game-overlay .overlay-prompt{display:none}
+  .game-column.expanded .play-controls{margin:3px auto;gap:4px}
+  .game-column.expanded .play-controls button{min-height:36px;padding:5px;font-size:11px}
+  .game-column.expanded .mobile-controls{margin:3px 0}
+}

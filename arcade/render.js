@@ -1,3 +1,4 @@
+import { games } from './games.js';
 import { flightScene } from './flight3d.js';
 import { roomScene } from './room3d.js';
 import { stackScene } from './stack3d.js';
@@ -8,13 +9,16 @@ export { densityCap, info } from './gpu.js';
 // fallback (no WebGL 2, WebGL in software, ?arcade=2d, ?gpu=off) and keeps its compromises.
 function draw(ctx, width, height, state, options) {
   ctx.save(); ctx.lineWidth = 1; ctx.textAlign = 'left'; ctx.globalAlpha = 1;
-  if (state.mode === 'flight') flightScene(ctx, width, height, state, options);
+  if (games[state.mode]) games[state.mode].draw(ctx,width,height,state,options);
+  else if (state.mode === 'flight') flightScene(ctx, width, height, state, options);
   else if (state.mode === 'maze') roomScene(ctx, width, height, state, options);
   else stackScene(ctx, width, height, state, options);
   ctx.restore();
 }
+export { draw as renderCover };
 export function renderGame(ctx, width, height, state, options = {}) {
   if (!width || !height) return;
+  if (games[state.mode]) return draw(ctx,width,height,state,options);
   const g = frame(ctx, width, height);
   if (g) {
     try { draw(g, width, height, state, options); done(); return; }

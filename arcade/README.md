@@ -1,6 +1,6 @@
 # Small Worlds Arcade
 
-Three original mini-games in a shared browser cabinet. Everything runs locally with Canvas 2D, ES modules, and optional Web Audio; there are no runtime dependencies, accounts, external assets or network calls.
+Ten original games in a shared browser cabinet. Everything runs locally with Canvas 2D, ES modules, and optional Web Audio; there are no runtime dependencies, accounts, external assets or network calls.
 
 ## Run
 
@@ -27,6 +27,8 @@ The scene (`flight3d.js`) is a chase camera behind a faceted ship, with lit ring
 
 ### The Green Room
 
+A moth hovers over the entrance chamber. Read the three symbols at the bottom and walk over the matching disks in order. Each solved chamber opens a shortcut, deactivates that floor's beetles and adds a shield against a warden catch. A sting drains stamina and briefly slows you down. Press E or tap Pulse to break the sting, stun enemies and trace a route to a crystal or the exit. These layouts use a new time record key, `maze-v3`, preserving older records.
+
 Three generated floors, each with three crystals and a locked door down. There is no time limit, but a warden walks the last floor.
 
 - **Floor 1, The Green Room**: lit by ceiling lamps. Learn how the halls work.
@@ -52,18 +54,37 @@ Drop the moving slab over the tower. Every overhang is cut from the next footpri
 
 The scene (`stack3d.js`) builds the tower on a rooftop above a small city, through a morning sky, a windy afternoon among drifting clouds, and a night of stars and lit windows when each slab's edge glows. The camera rises with the tower, nudges on each drop, and pulls back at the end to show the whole climb; before a run it circles the roof. With reduced motion the camera holds still and the sky changes at once.
 
+### More games
+
+| Game | Objective | Controls |
+| --- | --- | --- |
+| Apex Pass | Beat three gate timers through mountain traffic. Pass close to refill turbo. | Drag or steer left and right. Down brakes and Space boosts. |
+| Quiet Descent | Touch down on three moon pads. Keep both velocities green and the landing gear level. | Tilt with left or right and fire thrusters with Space. |
+| Harbor Watch | Shoot down four waves of drones before they reach the beacon. | Drag to fire, or turn with left and right and hold Space. Up sends a surge. |
+| Prism Relay | Route light through every diamond into the receiver on eight boards. | Tap a mirror, or move with the arrows and flip with Space. |
+| Corner Pocket | Clear three racks of billiard balls before running out of shots. | Pull back anywhere and release. Left and right aim, up and down set power, Space shoots. |
+| Ember Vault | Cross three foundries. Pick up two keys per gate and land on the flags to set checkpoints. | Move left or right and jump twice with Space or a tap. |
+| Alloy Ring | Win three robot boxing bouts. Time a guard for a parry. | Left and right move, Space punches, down guards, up spends a full meter. |
+
+### My island
+
+Each game lists three milestones. The first time you reach one on either pace, its crate goes to your island immediately, even if the run ends early. Open a crate to place a new piece. Choose any of the 30 pieces you have found, then tap a tile on the 6 by 6 island to move it or swap it with another. With a keyboard, focus the island, move with the arrows and press Enter. This collection uses the local browser key `brandon-arcade-island-v1`. Clearing site data removes the island. When storage is unavailable, it lasts for the current visit.
+
 ## Controls and behavior
 
 Play, Restart, Pause/Resume and pace controls are visible outside the canvas. Escape or P pauses/resumes while focus is in the arcade cabinet. Switching tabs/windows, hiding the document or scrolling the game out of view pauses gameplay. Starting/resuming restores focus to the canvas. Touch arrows track pointer capture and cancellation so movement cannot remain stuck after a gesture ends.
 
-Sound is off by default and can be enabled explicitly. It uses short, quiet synthesized cues and fails gracefully if Web Audio is unavailable. Gameplay never requires sound. The initial scene is still until Play; reduced-motion preferences disable decorative transitions, but game motion remains part of the requested interaction.
+Sound is off by default and can be enabled explicitly. It uses short, quiet synthesized cues and fails gracefully if Web Audio is unavailable. Gameplay never requires sound. The title scene can move before Play. Reduced-motion preferences disable decorative transitions, but game motion remains part of the requested interaction.
 
 Scores, crystals, levels, status, controls and completion messages are exposed as DOM text. The moving worlds are still primarily visual; these games are not claimed to be fully playable without vision.
 
 ## Code
 
 - `engine.js`: pure game rules, seeded maze generation, collision geometry, scoring, record validation and DDA ray intersections.
-- `render.js`: the entry point for all three scenes.
+- `render.js`: the entry point for all ten games and their covers.
+- `games.js` and `paint.js` register the additional games and share drawing helpers.
+- `garden.js` handles beetles, seals and the pulse route.
+- `island.js` and `collection.js` draw the island, check milestones and save the collection.
 - `flight3d.js`: Ring Runner's scene and cameras.
 - `room3d.js`: The Green Room's scene, lights and cameras.
 - `stack3d.js`: Sky Stack's scene, skies and camera.
@@ -100,7 +121,7 @@ The 2D drawing has none of these; a 2D context has no `full` set, so the scenes 
 - Tower overlap cuts, missed placements, perfect streaks, both completion targets and double-tap protection.
 - Malformed saved-record rejection and faster-only completed-maze records.
 
-Run from the collection root with `node --test tests/arcade.test.mjs`. These are rule tests, not a claim of exhaustive physical-device or browser testing. Rendering and controls also need visual browser QA before publication.
+Run `node --test tests/*.test.mjs` from the collection root. The expansion tests play all seven added games at both paces and check maze routes, rewards and save validation. These are rule tests, not a claim of exhaustive physical-device or browser testing. Rendering and controls also need visual browser QA before publication.
 
 ## Data and limits
 

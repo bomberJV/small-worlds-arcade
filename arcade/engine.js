@@ -1,4 +1,5 @@
-// Pure rules for the three cartridges. No DOM, audio, storage or rendering.
+import { chamber, populate, gardenStep } from './garden.js';
+// Pure rules for the original three cartridges. No DOM, audio, storage or rendering.
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 export const DIFFICULTIES = {
   relaxed: { flightSpeed: 9, ringRadius: 1.7, ringsPerSector: 6, rocks: 4, drift: .6, pulse: .2, stackSpeed: 2.2, stackGoal: 12, label: 'Easygoing' },
@@ -144,7 +145,7 @@ export function mazeDistances(grid, from) {
 // only by your lantern and the crystals' own glow. The Warden has someone walking the halls;
 // if it reaches you, you lose a spark and start the floor again. Three crystals open each exit.
 export const FLOORS = [
-  { name: 'The Green Room', brief: 'Three crystals open the exit. Take your time.', size: { relaxed: [13, 11], standard: [15, 13] }, lantern: 9, loops: 0 },
+  { name: 'The Green Room', brief: 'Play the three seals in order for a shield.', size: { relaxed: [13, 11], standard: [15, 13] }, lantern: 9, loops: 0 },
   { name: 'The Dark', brief: 'Only your lantern and the crystals give light.', size: { relaxed: [13, 13], standard: [17, 13] }, lantern: { relaxed: 5.4, standard: 4.4 }, loops: .06 },
   { name: 'The Warden', brief: 'Something walks these halls. Keep moving.', size: { relaxed: [15, 13], standard: [19, 15] }, lantern: { relaxed: 6, standard: 5 }, loops: .12, warden: { relaxed: 1, standard: 1.3 } },
 ];
@@ -166,9 +167,9 @@ function carve(width, height, random, loops) {
 }
 function buildFloor(s, index) {
   const spec = FLOORS[index], [width, height] = spec.size[s.difficulty], random = randomSeed(s.seed * 7 + index * 7919 + 13);
-  const rows = carve(width, height, random, spec.loops), distances = mazeDistances(rows, [1, 1]);
+  const rows = chamber(carve(width, height, random, spec.loops)), distances = mazeDistances(rows, [1, 1]);
   const cells = [...distances].map(([key, d]) => ({ cell: key.split(',').map(Number), d })).sort((a, b) => b.d - a.d);
-  const exitCell = cells[0].cell, targets = [];
+  const exitCell = cells[0].cell, targets = [[5, 1]];
   for (const { cell, d } of cells) {
     if (d < 7 || Math.hypot(cell[0] - exitCell[0], cell[1] - exitCell[1]) < 2) continue;
     if (targets.every(t => Math.hypot(t[0] - cell[0], t[1] - cell[1]) >= 4)) targets.push(cell);
@@ -193,9 +194,10 @@ function buildFloor(s, index) {
   Object.assign(s, { floor: index, floorAt: s.elapsed, grid: rows, x: 1.5, y: 1.5, a, startA: a,
     gems: targets.map(([x, y]) => ({ x: x + .5, y: y + .5, got: false })), exit: { x: exitCell[0] + .5, y: exitCell[1] + .5 }, collected: 0,
     visited: new Set(['1,1']), trail: [[1.5, 1.5]], lockNotice: false, lantern, warden, grace: 0, door: 0 });
+  populate(s, cells, random);
 }
 export function createMaze(difficulty = 'standard', seed = 73) {
-  const s = { ...base('maze', difficulty), seed, reveal: difficulty === 'relaxed', steps: 0, crystals: 0, sparks: SPARKS, stamina: 1, sprinting: false, winded: false, caught: 0, rand: (seed * 2654435761) >>> 0, splits: [] };
+  const s = { ...base('maze', difficulty), seed, reveal: difficulty === 'relaxed', steps: 0, wards: 0, crystals: 0, sparks: SPARKS, stamina: 1, sprinting: false, winded: false, caught: 0, rand: (seed * 2654435761) >>> 0, splits: [] };
   buildFloor(s, 0);
   return s;
 }
@@ -241,7 +243,7 @@ export function stepMaze(s, input, dt) {
   s.sprinting = Boolean(input.sprint) && moving && !s.winded;
   s.stamina = s.sprinting ? Math.max(0, s.stamina - SPRINT.drain * dt) : Math.min(1, s.stamina + SPRINT.regain * dt);
   if (s.stamina === 0) s.winded = true; else if (s.stamina >= SPRINT.winded) s.winded = false;
-  const distance = (input.y || 0) * dt * WALK * (s.sprinting ? SPRINT.speed : 1), x = s.x + Math.cos(s.a) * distance, y = s.y + Math.sin(s.a) * distance;
+  const distance = (input.y || 0) * dt * WALK * (s.slow > 0 ? .54 : 1) * (s.sprinting ? SPRINT.speed : 1), x = s.x + Math.cos(s.a) * distance, y = s.y + Math.sin(s.a) * distance;
   if (walkable(s.grid, x, s.y)) s.x = x;
   if (walkable(s.grid, s.x, y)) s.y = y;
   const tile = `${Math.floor(s.x)},${Math.floor(s.y)}`;
@@ -249,9 +251,15 @@ export function stepMaze(s, input, dt) {
   if (Math.hypot(s.x - s.trail.at(-1)[0], s.y - s.trail.at(-1)[1]) > .3) { s.trail.push([s.x, s.y]); if (s.trail.length > 900) s.trail.shift(); }
   s.gems.forEach(gem => { if (!gem.got && Math.hypot(gem.x - s.x, gem.y - s.y) < .43) { gem.got = true; s.collected++; s.crystals++; s.score = s.crystals; s.events.push({ type: 'gem', text: s.collected === s.gems.length ? 'All three crystals. The exit is open.' : `Crystal ${s.collected} of ${s.gems.length}. Keep exploring.` }); } });
   if (s.collected === s.gems.length) s.door = Math.min(1, s.door + dt * 1.2);
-  if (s.warden) {
+  gardenStep(s, dt);
+  if (s.warden && !s.stun) {
     stepWarden(s, dt);
     if (!s.grace && Math.hypot(s.warden.x - s.x, s.warden.y - s.y) < .55) {
+      if (s.wards) {
+        s.wards--; s.stun = 4; s.grace = 6;
+        s.events.push({ type: 'perfect', text: 'Shield spent. The warden is stunned.' });
+        return;
+      }
       s.sparks--; s.caught++;
       if (s.sparks <= 0) { s.phase = 'lost'; s.events.push({ type: 'caught', text: 'The warden caught you. No sparks left.' }); return; }
       s.events.push({ type: 'caught', text: `The warden caught you. ${s.sparks} ${s.sparks === 1 ? 'spark' : 'sparks'} left; back to the stairs.` });
@@ -380,7 +388,7 @@ export function validateRecords(raw) {
   const result = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return result;
   for (const [key, value] of Object.entries(raw).slice(0, 100)) {
-    if (!/^(flight|flight-v2|stack|stack-v2):(relaxed|standard)$|^maze(-v2)?:(relaxed|standard):\d{1,6}$/.test(key)) continue;
+    if (!/^(flight|flight-v2|stack|stack-v2|pass|lunar|harbor|prism|pool|vault|fight):(relaxed|standard)$|^maze(-v[23])?:(relaxed|standard):\d{1,6}$/.test(key)) continue;
     if (!Number.isFinite(value) || value < 0 || value > 1000000) continue;
     result[key] = value;
   }
@@ -389,7 +397,9 @@ export function validateRecords(raw) {
 // Ring Runner's three-sector course scores differently from the first course, so its bests start afresh.
 // The Green Room's three floors take longer than its first single floor, so its times start afresh too,
 // and Sky Stack's mending and stages change its scores.
-export function recordKey(s) { return `${s.mode === 'flight' ? 'flight-v2' : s.mode === 'maze' ? 'maze-v2' : 'stack-v2'}:${s.difficulty}${s.mode === 'maze' ? ':' + s.seed : ''}`; }
+export function recordKey(s) {
+  if (!['maze', 'flight', 'stack'].includes(s.mode)) return s.mode + ':' + s.difficulty;
+  return `${s.mode === 'flight' ? 'flight-v2' : s.mode === 'maze' ? 'maze-v3' : 'stack-v2'}:${s.difficulty}${s.mode === 'maze' ? ':' + s.seed : ''}`; }
 export function updateRecord(records, s) {
   if (!['won', 'lost'].includes(s.phase)) return false;
   const key = recordKey(s);

@@ -151,7 +151,7 @@ test('after a catch you are back on the stairs facing the way the floor starts',
 test('sprint is faster, drains stamina, and only recovers when you ease off', () => {
   const grid = ['1111111111111111111111', '1000000000000000000001', '1111111111111111111111'];
   const walk = createMaze(), run = createMaze();
-  for (const s of [walk, run]) Object.assign(s, { grid, x: 1.5, y: 1.5, a: 0, phase: 'playing', warden: null });
+  for (const s of [walk, run]) Object.assign(s, { grid, x: 1.5, y: 1.5, a: 0, phase: 'playing', warden: null, beetles: [] });
   for (let i = 0; i < 60; i++) { stepMaze(walk, { y: 1 }, 1 / 60); stepMaze(run, { y: 1, sprint: true }, 1 / 60); }
   assert.ok(Math.abs((run.x - 1.5) / (walk.x - 1.5) - SPRINT.speed) < .01); assert.ok(run.stamina < 1); assert.equal(walk.stamina, 1);
   for (let i = 0; i < 600; i++) stepMaze(run, { y: 1, sprint: true }, 1 / 60);

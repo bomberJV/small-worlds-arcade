@@ -476,7 +476,9 @@ function gardenObjects(ctx,cam,s,items,shown,w,h,reduced) {
     vessel(x,z,.04,.052,.286,.286,12,[ink]); vessel(x,z,.052,.055,.25,.25,12,['#142433']);
     // Matching symbols hover over the three brass disks.
     const cy=.35+.025*Math.sin(3*t+i),center=[x,cy,z];
-    const at=(u,v)=>[x+cam.r[0]*u,cy+v,z+cam.r[2]*u];
+    const k=Math.min(1,Math.hypot(x-eye[0],z-eye[2])/.96);
+    if(k<.23)return;
+    const at=(u,v)=>[x+cam.r[0]*u*k,cy+v*k,z+cam.r[2]*u*k];
     for(let j=0;j<24;j++) {
       const vertex=k=>{
         const a=k*TAU/24-Math.PI/2;

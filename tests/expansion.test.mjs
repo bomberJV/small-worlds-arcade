@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {games} from '../arcade/games.js';
-import {drops,earn,rewards,move,unpack,pick,validateIsland} from '../arcade/island.js';
+import {drops,earn,rewards,move,unpack,waiting,pick,validateIsland} from '../arcade/island.js';
 import {createMaze,stepMaze,recordKey,updateRecord,validateRecords} from '../arcade/engine.js';
 import {pulseMaze} from '../arcade/garden.js';
 import {rotate} from '../arcade/prism.js';
@@ -151,7 +151,11 @@ test('all thirty rewards fit and survive a save, move, swap, replay and malforme
   assert.deepEqual(earn(map,s),['Moon fern']);
   assert.deepEqual(earn(map,s),[]);
   for(const name of rewards)map[name]=-1;
-  for(const name of rewards)assert.equal(unpack(map),name);
+  assert.equal(waiting(map).size,30);
+  for(const [tile,name] of waiting(map)){
+    assert.equal(unpack(map),name);
+    assert.equal(map[name],tile);
+  }
   assert.equal(unpack(map),undefined);
   assert.equal(new Set(Object.values(map)).size,30);
   const [a,b]=rewards,x=map[a],y=map[b];

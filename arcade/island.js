@@ -38,8 +38,8 @@ export function move(map,name,tile){
   if(other)map[other]=map[name];
   map[name]=tile;
 }
-export function unpack(map){
-  const name=rewards.find(k=>map[k]===-1);
+export function unpack(map,name=rewards.find(k=>map[k]===-1)){
+  if(name && map[name]!==-1)return;
   if(name){
     // Start near the center. Leave the front corners free until the last few items.
     const d=n=>Math.hypot(n%6-2.5,Math.floor(n/6)-2.5);
@@ -47,6 +47,13 @@ export function unpack(map){
     move(map,name,order.find(i=>!Object.values(map).includes(i)));
   }
   return name;
+}
+export function waiting(map){
+  const preview={...map},crates=new Map();
+  for(const name of rewards)if(preview[name]===-1){
+    unpack(preview,name);crates.set(preview[name],name);
+  }
+  return crates;
 }
 function center(n){
   const i=n%6,j=Math.floor(n/6);
@@ -151,7 +158,23 @@ function model(c,name,n){
     if(name==='Fishing hut')rect(c,'#965636',-6,5,12,10);
   }
 }
-export function drawIsland(c,map,selected,cursor){
+function chest(c){
+  oval(c,'#19495355',0,3,31,12);
+  box(c,0,0,26,27,'#ffd790','#b96937','#84472e');
+  for(const d of [-1,1]){
+    line(c,'#f4ac51',4,d*24,-26,d*24,0,0,12,0,-15,d*24,-26);
+    line(c,'#f4ac51',4,d*23,-1,d*2,-15);
+    line(c,'#d89548',3,d*11,-32,d*11,-21);
+  }
+  diamond(c,0,-27,10,'#b76b38');
+  rect(c,'#553348',-5,-17,10,9);rect(c,'#ffdf69',-2,-16,4,5);
+  for(const x of [-16,15]){
+    const y=x<0?-35:-42;
+    line(c,'#fffadc',2,x-5,y,x+5,y);line(c,'#fffadc',2,x,y-7,x,y+7);
+  }
+}
+export function drawIsland(c,map,selected,cursor,opening=null){
+  const crates=waiting(map);
   rect(c,shade(c,0,420,'#2c667e','#49bab5','#197f95'),0,0,672,420);
   for(let i=0;i<200;i++)rect(c,i%2?'#affaf360':'#126e8844',672*hash(i),420*hash(i+51),5+hash(i+72)*16,2);
   for(let j=3;j>0;j--)diamond(c,336,242,316+13*j,'#dcfffc3a');
@@ -165,6 +188,20 @@ export function drawIsland(c,map,selected,cursor){
   }
   for(const n of tiles){
     const name=rewards.find(k=>map[k]===n);
-    if(name){c.save();c.translate(...center(n));model(c,name,n);c.restore();}
+    if(!name&&!crates.has(n))continue;
+    c.save();c.translate(...center(n));
+    if(name && opening?.name===name){
+      const t=opening.t;
+      for(let i=0;i<22;i++){
+        const a=tau*i/22;
+        const r=(33+hash(i)*36)*Math.sqrt(t);
+        const x=Math.cos(a)*r,y=Math.sin(a)*r-18-115*t+105*t*t;
+        oval(c,i%2?'#ffdc66':'#fffce2',x,y,4*(1-t));
+      }
+      const size=1+.19*Math.sin(t*tau)*(1-t);
+      c.scale(size,size);
+    }
+    if(name)model(c,name,n);else chest(c);
+    c.restore();
   }
 }

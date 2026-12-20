@@ -1,5 +1,5 @@
 import {safeLoad, safeSave} from '../shared/core.js';
-import {drops, rewards, validateIsland, move, earn, unpack, drawIsland, pick} from './island.js';
+import {drops, rewards, validateIsland, move, earn, unpack, waiting, drawIsland, pick} from './island.js';
 
 const storage='brandon-arcade-island-v1';
 export function collection(pause,sound){
@@ -31,9 +31,9 @@ export function collection(pause,sound){
     }
     if(dialog.open)draw();
   }
-  function draw(){
+  function draw(opening){
     const ctx=canvas.getContext('2d');ctx.setTransform(2,0,0,2,0,0);
-    drawIsland(ctx,map,selected,cursor);
+    drawIsland(ctx,map,selected,cursor,opening);
   }
   function commit(){
     saved=safeSave(storage,map);refresh();
@@ -47,16 +47,28 @@ export function collection(pause,sound){
   });
   for(const b of document.querySelectorAll('[data-island]'))b.addEventListener('click',()=>{
     pause();cursor=-1;dialog.showModal();
-    $('#discovery').textContent=Object.values(map).includes(-1)?'A crate is waiting.':selected?'Pick a piece, then tap a tile to move it.':'Reach a game checkpoint to earn your first crate.';
+    $('#discovery').textContent=Object.values(map).includes(-1)?'Tap a crate to see what is inside.':selected?'Pick a piece, then tap a tile to move it.':'Reach a game checkpoint to earn your first crate.';
     refresh();
   });
   $('#close-island').addEventListener('click',()=>dialog.close());
-  $('#open-crate').addEventListener('click',()=>{
-    const name=unpack(map);if(!name)return;
+  function openCrate(prize){
+    const position=prize?[...waiting(map)].find(([,name])=>name===prize)?.[0]:undefined;
+    const name=unpack(map,prize);if(!name)return;
+    if(position!=null)move(map,name,position);
     selected=name;cursor=-1;
     $('#discovery').textContent='You found the '+name+'! Tap a tile to move it.';
     sound('win');commit();
-  });
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      const start=performance.now();
+      function reveal(now){
+        if(!dialog.open||name!==selected)return;
+        const t=Math.min(1,Math.max(0,(now-start)/620));
+        draw({name,t});if(t<1)requestAnimationFrame(reveal);
+      }
+      requestAnimationFrame(reveal);
+    }
+  }
+  $('#open-crate').addEventListener('click',()=>openCrate());
   select.addEventListener('change',()=>{selected=select.value;cursor=-1;draw();});
   function build(n){
     if(n<0||!selected)return;
@@ -65,7 +77,10 @@ export function collection(pause,sound){
   }
   canvas.addEventListener('click',e=>{
     const r=canvas.getBoundingClientRect();
-    build(pick((e.clientX-r.left)*672/r.width,(e.clientY-r.top)*420/r.height));
+    const x=(e.clientX-r.left)*672/r.width,y=(e.clientY-r.top)*420/r.height;
+    const crates=waiting(map),tile=pick(x,y);
+    const prize=crates.get(tile)||crates.get(pick(x,y+19));
+    if(prize)openCrate(prize);else build(tile);
   });
   canvas.addEventListener('keydown',e=>{
     if(!selected)return;

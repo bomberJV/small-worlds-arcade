@@ -61,7 +61,8 @@ function reset(message = 'Ready when you are.') {
   $('#game-feedback').className = ''; status(message); configure(); requestFrame();
 }
 function start() {
-  reset(); state.phase = 'playing'; lastPhase = 'playing'; status(games[mode] ? copy[mode].controls : mode === 'maze' ? `Floor 1 · ${FLOORS[0].name}. Find the three crystals, then the door.` : mode === 'flight' ? 'The first two rings are straight ahead. Aim for the center.' : 'Watch the moving slab. Drop it over the footprint.');
+  visible = true;
+  reset(); state.phase = 'playing'; lastPhase = 'playing'; status(games[mode] ? 'Reach a checkpoint to earn a crate.' : mode === 'maze' ? `Floor 1 · ${FLOORS[0].name}. Find the three crystals, then the door.` : mode === 'flight' ? 'The first two rings are straight ahead. Aim for the center.' : 'Watch the moving slab. Drop it over the footprint.');
   syncOverlay(); canvas.focus({ preventScroll: true }); $('#game-stage').scrollIntoView({ behavior: reduceMotion.matches ? 'instant' : 'smooth', block: 'center' }); requestFrame();
 }
 function pause(reason = 'Paused. Pick up where you left off.') {
@@ -70,7 +71,7 @@ function pause(reason = 'Paused. Pick up where you left off.') {
 }
 function togglePause() {
   if (state.phase === 'playing') pause();
-  else if (state.phase === 'paused') { state.phase = 'playing'; previousTime = 0; accumulated = 0; status('Back in the game.'); syncOverlay(); canvas.focus({ preventScroll: true }); requestFrame(); }
+  else if (state.phase === 'paused') { visible = true; state.phase = 'playing'; previousTime = 0; accumulated = 0; status('Back in the game.'); syncOverlay(); canvas.focus({ preventScroll: true }); requestFrame(); }
 }
 function syncOverlay() {
   const phase = state.phase, text = copy[mode], overlay = $('#game-overlay');
@@ -155,8 +156,18 @@ function frame(now) {
   if (state.phase === 'playing' || feedbackUntil || crateUntil || scene || (mode === 'stack' && state.pieces.length)) requestFrame();
 }
 function requestFrame() { if (!frameId && visible && !document.hidden) frameId = requestAnimationFrame(frame); }
-new ResizeObserver(requestFrame).observe(canvas);
-new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (!visible) pause('Paused while the game is out of view.'); else requestFrame(); }, { threshold: .03 }).observe(canvas);
+// A resize clears the canvas. Use the final on-screen geometry when a scroll
+// or a viewport change batches several intersection notifications together.
+function refreshView() {
+  const r = canvas.getBoundingClientRect();
+  visible = r.width > 0 && r.height > 0 && r.top < innerHeight && r.bottom > 0 && r.left < innerWidth && r.right > 0;
+  if (!visible) pause('Paused while the game is out of view.');
+  else requestFrame();
+}
+new ResizeObserver(refreshView).observe(canvas);
+new IntersectionObserver(refreshView,{ threshold:[0,.03] }).observe(canvas);
+addEventListener('pageshow', refreshView);
+$('#island').addEventListener('close', refreshView);
 const mapKey = key => ({ a: 'ArrowLeft', d: 'ArrowRight', w: 'ArrowUp', s: 'ArrowDown' })[key.toLowerCase()] || key;
 // While a run is on, steering keys reach the game wherever focus is. A click on a game
 // button used to hand the arrow keys back to the page, which scrolled it up and down.
@@ -224,8 +235,8 @@ $('#new-maze').addEventListener('click', () => { seed = seed >= 999999 ? 1 : see
 $('#map-toggle').addEventListener('click', () => { state.reveal = !state.reveal; $('#map-toggle').setAttribute('aria-pressed', state.reveal); $('#map-toggle').textContent = state.reveal ? 'Hide full map' : 'Reveal map'; if (state.phase === 'playing') canvas.focus({ preventScroll: true }); requestFrame(); });
 function choose(name) {
   if (!Object.hasOwn(factories,name)) return;
-  clearInput(); mode = name; reset();
-  $('#game-area').scrollIntoView({block:'start',behavior:reduceMotion.matches?'instant':'smooth'});
+  clearInput(); mode = name; visible = true; reset();
+  $('#game-area').scrollIntoView({block:'start',behavior:'instant'});
 }
 for (const button of document.querySelectorAll('[data-game]')) {
   const name = button.dataset.game;

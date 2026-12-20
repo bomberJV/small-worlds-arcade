@@ -1,6 +1,7 @@
 import { canvasSize, safeLoad, safeSave } from '../shared/core.js';
 import { DIFFICULTIES, SECTORS, FLOORS, STAGES, createFlight, createMaze, createStack, stepFlight, stepMaze, stepStack, settleStack, dropStack, validateRecords, updateRecord, recordKey } from './engine.js';
 import { renderGame, densityCap } from './render.js';
+import { bindHoldButtons } from './controls.js';
 
 const $ = selector => document.querySelector(selector), canvas = $('#game'), surface = canvasSize(canvas, densityCap), reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const copy = {
@@ -11,10 +12,12 @@ const copy = {
 const factories = { flight: createFlight, maze: createMaze, stack: createStack }, steppers = { flight: stepFlight, maze: stepMaze, stack: stepStack };
 let mode = 'flight', difficulty = 'standard', seed = 73, state = factories.flight(difficulty, seed), records = validateRecords(safeLoad('brandon-arcade-records-v2', {}));
 let previousTime = 0, accumulated = 0, lastUiTime = 0, frameId = 0, visible = true, lastPhase = state.phase, finished = false, feedbackUntil = 0, endedAt = 0;
-const keys = new Set(), touchKeys = new Map(); let aim = null, lookPointer = null, soundEnabled = false, audioContext = null;
+const keys = new Set();
+let aim = null, lookPointer = null, soundEnabled = false, audioContext = null;
+const controls = bindHoldButtons(window, () => state.phase === 'playing', () => { aim = null; });
 const timeLabel = seconds => { const mins = Math.floor(seconds / 60); return `${mins}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`; };
 function status(text) { $('#game-status').textContent = text; }
-function clearInput() { keys.clear(); touchKeys.clear(); aim = null; lookPointer = null; document.querySelectorAll('[data-key]').forEach(b => b.classList.remove('pressed')); }
+function clearInput() { keys.clear(); controls.clear(); aim = null; lookPointer = null; }
 function syncBest() {
   const value = records[recordKey(state)];
   $('#best-label').textContent = mode === 'maze' ? `FASTEST ESCAPE / MAZE ${state.seed} / ALL FLOORS` : 'PERSONAL BEST / THIS PACE';
@@ -81,7 +84,8 @@ function complete() {
   syncBest(); status((state.phase === 'won' ? 'Run complete.' : 'Run over.') + (improved ? ' A new personal best.' : ' One more try?')); if (state.phase === 'won') playSound('win'); syncOverlay(); syncUi();
 }
 function input() {
-  const pressed = key => keys.has(key) || [...touchKeys.values()].includes(key);
+  const held = controls.read();
+  const pressed = key => keys.has(key) || held.has(key);
   return { x: (pressed('ArrowRight') ? 1 : 0) - (pressed('ArrowLeft') ? 1 : 0), y: (pressed('ArrowUp') ? 1 : 0) - (pressed('ArrowDown') ? 1 : 0), target: aim, boost: pressed('Boost'), sprint: pressed('Boost') || keys.has('Shift') };
 }
 function act() { if (mode !== 'stack') return; dropStack(state); requestFrame(); }
@@ -134,12 +138,6 @@ $('#game-area').addEventListener('keydown', event => {
   }
 });
 canvas.addEventListener('blur', () => keys.clear());
-for (const button of document.querySelectorAll('[data-key]')) {
-  button.addEventListener('pointerdown', event => { event.preventDefault(); if (state.phase !== 'playing') return; button.setPointerCapture(event.pointerId); aim = null; touchKeys.set(event.pointerId, button.dataset.key); button.classList.add('pressed'); });
-  const release = event => { touchKeys.delete(event.pointerId); button.classList.remove('pressed'); };
-  button.addEventListener('pointerup', release); button.addEventListener('pointercancel', release); button.addEventListener('lostpointercapture', release);
-  button.addEventListener('click', event => { if (event.detail !== 0 || state.phase !== 'playing') return; const key = 'access-' + button.dataset.key; touchKeys.set(key, button.dataset.key); button.classList.add('pressed'); setTimeout(() => { touchKeys.delete(key); button.classList.remove('pressed'); }, 180); });
-}
 canvas.addEventListener('pointerdown', event => {
   canvas.focus({ preventScroll: true }); if (state.phase !== 'playing') return;
   canvas.setPointerCapture(event.pointerId);
@@ -154,7 +152,8 @@ canvas.addEventListener('pointermove', event => {
   else if (mode === 'maze' && lookPointer?.id === event.pointerId) { state.a += (event.clientX - lookPointer.x) * .007; lookPointer.x = event.clientX; }
 });
 for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(event, () => { aim = null; lookPointer = null; });
-addEventListener('blur', () => pause('Paused while you were away.'));
+for (const type of ['blur', 'pagehide']) addEventListener(type, () => pause('Paused while you were away.'));
+addEventListener('orientationchange', clearInput);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause('Paused while you were away.'); else { previousTime = 0; requestFrame(); } });
 $('#start-game').addEventListener('click', start); $('#pause-game').addEventListener('click', togglePause); $('#action').addEventListener('click', act);
 $('#difficulty').addEventListener('change', event => { difficulty = event.target.value; reset('Pace changed. Start a fresh run when you’re ready.'); });
